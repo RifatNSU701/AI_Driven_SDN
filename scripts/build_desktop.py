@@ -6,7 +6,6 @@ import subprocess
 HIDDEN_IMPORTS = [
     "uvicorn.logging",
     "uvicorn.loops",
-    "uvicorn.loops.auto",
     "uvicorn.protocols",
     "uvicorn.protocols.http",
     "uvicorn.protocols.http.auto",
@@ -37,7 +36,6 @@ def build_production_packages():
         if sys.platform.startswith("win")
         else ("macos_universal" if sys.platform == "darwin" else "linux_x64")
     )
-
     os.makedirs("dist", exist_ok=True)
 
     cmd = [
@@ -49,37 +47,43 @@ def build_production_packages():
         "--onefile",
         "--windowed",
         "--name",
-        "AI_SDN_CyberSOC",
+        "NEST_CyberSOC",
         f"--add-data=src/web{sep}src/web",
         f"--add-data=models{sep}models",
     ]
+
+    ico_path = os.path.join("assets", "nest_logo.ico")
+    if sys.platform.startswith("win") and os.path.exists(ico_path):
+        cmd.append(f"--icon={ico_path}")
+
     for mod in HIDDEN_IMPORTS:
         cmd.extend(["--hidden-import", mod])
+
     cmd.append("src/desktop_app.py")
 
-    print(f"[*] Building production standalone executable for {platform_tag}...")
+    print(f"[*] Building production NEST standalone executable for {platform_tag}...")
     subprocess.run(cmd, check=True)
 
     if sys.platform.startswith("win"):
-        exe_src = os.path.join("dist", "AI_SDN_CyberSOC.exe")
+        exe_src = os.path.join("dist", "NEST_CyberSOC.exe")
         zip_path = shutil.make_archive(
-            os.path.join("dist", "AI_SDN_CyberSOC_Windows_x64"),
+            os.path.join("dist", "NEST_CyberSOC_Windows_x64"),
             "zip",
             "dist",
-            "AI_SDN_CyberSOC.exe",
+            "NEST_CyberSOC.exe",
         )
         print(f"[+] Windows Native Executable : {exe_src}")
         print(f"[+] Windows Release Archive   : {zip_path}")
     elif sys.platform == "darwin":
-        bin_src = os.path.join("dist", "AI_SDN_CyberSOC")
-        dmg_path = os.path.join("dist", "AI_SDN_CyberSOC_macOS.dmg")
+        bin_src = os.path.join("dist", "NEST_CyberSOC")
+        dmg_path = os.path.join("dist", "NEST_CyberSOC_macOS.dmg")
         try:
             subprocess.run(
                 [
                     "hdiutil",
                     "create",
                     "-volname",
-                    "AI_SDN_CyberSOC",
+                    "NEST_CyberSOC",
                     "-srcfolder",
                     bin_src,
                     "-ov",
@@ -91,10 +95,10 @@ def build_production_packages():
             )
             print(f"[+] macOS Disk Image (.dmg)   : {dmg_path}")
         except Exception:
-            shutil.make_archive(os.path.join("dist", "AI_SDN_CyberSOC_macOS"), "zip", "dist")
+            shutil.make_archive(os.path.join("dist", "NEST_CyberSOC_macOS"), "zip", "dist", "NEST_CyberSOC")
     else:
-        bin_src = os.path.join("dist", "AI_SDN_CyberSOC")
-        bin_dst = os.path.join("dist", "AI_SDN_CyberSOC_Linux_x64.bin")
+        bin_src = os.path.join("dist", "NEST_CyberSOC")
+        bin_dst = os.path.join("dist", "NEST_CyberSOC_Linux_x64.bin")
         if os.path.exists(bin_src):
             shutil.copy2(bin_src, bin_dst)
             os.chmod(bin_dst, 0o755)

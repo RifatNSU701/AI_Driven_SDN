@@ -109,7 +109,7 @@ def launch_standalone_app_window(url: str) -> bool:
         "--no-default-browser-check",
         "--disable-extensions",
         "--disable-sync",
-        "--class=AI_SDN_CyberSOC",
+        "--class=NEST_CyberSOC",
     ]
     proc = subprocess.Popen(cmd)
     proc.wait()

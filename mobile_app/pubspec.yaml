@@ -1,7 +1,7 @@
 name: sdn_threat_mobile
-description: AI-Powered SDN Threat Protection Mobile SOC (Android & iOS)
+description: NEST — AI-Driven SDN Security Mobile SOC (Android & iOS)
 publish_to: "none"
-version: 2.0.0+1
+version: 3.1.0+1
 
 environment:
   sdk: ">=3.2.0 <4.0.0"
@@ -11,5 +11,20 @@ dependencies:
     sdk: flutter
   http: ^1.2.0
 
+dev_dependencies:
+  flutter_launcher_icons: "^0.14.4"
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/nest_logo.png"
+  min_sdk_android: 21
+  adaptive_icon_background: "#050811"
+  adaptive_icon_foreground: "assets/nest_logo.png"
+  adaptive_icon_foreground_inset: 12
+  remove_alpha_ios: true
+
 flutter:
   uses-material-design: true
+  assets:
+    - assets/nest_logo.png

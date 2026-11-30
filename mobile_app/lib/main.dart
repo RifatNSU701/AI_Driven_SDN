@@ -13,7 +13,7 @@ class SdnCyberSocApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'AI-SDN Cyber-SOC v3.1',
+      title: 'NEST ? AI-Driven SDN Security v3.1',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark(useMaterial3: true).copyWith(
         scaffoldBackgroundColor: const Color(0xFF050811),
@@ -338,7 +338,7 @@ class _MobileSocShellState extends State<MobileSocShell> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('🔐 Cyber-SOC v3.1 JWT Login & Endpoint Config',
+            const Text('🔐 NEST v3.1 JWT Login & Endpoint Config',
                 style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
             const SizedBox(height: 10),
             Row(
@@ -468,7 +468,9 @@ class _MobileSocShellState extends State<MobileSocShell> {
           children: [
             Row(
               children: [
-                const Text('🛡️ AI-SDN Cyber-SOC v3.1',
+                ClipRRect(borderRadius: BorderRadius.circular(6), child: Image.asset('assets/nest_logo.png', width: 24, height: 24, fit: BoxFit.cover)),
+                const SizedBox(width: 8),
+                const Text('NEST v3.1',
                     style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.bold)),
                 const SizedBox(width: 8),
                 Container(

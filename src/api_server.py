@@ -34,7 +34,7 @@ from src.observability import generate_prometheus_metrics, generate_executive_ma
 from src.robustness_suite import run_robustness_suite
 
 app = FastAPI(
-    title="AI-Powered SDN Threat Protection Enterprise API",
+    title="NEST ? AI-Driven SDN Security Enterprise API",
     version="3.1.0",
 )
 
@@ -216,6 +216,31 @@ def serve_root():
     if os.path.exists(index_path):
         return FileResponse(index_path)
     return HTMLResponse("<h2>AI-Powered SDN Threat Protection API v3.1 is Online.</h2>")
+
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def serve_favicon():
+    path = os.path.join(WEB_DIR, "favicon.ico")
+    if os.path.exists(path):
+        return FileResponse(path, media_type="image/x-icon")
+    raise HTTPException(status_code=404, detail="Favicon not found")
+
+
+@app.get("/nest_logo.png", include_in_schema=False)
+def serve_nest_logo():
+    path = os.path.join(WEB_DIR, "nest_logo.png")
+    if os.path.exists(path):
+        return FileResponse(path, media_type="image/png")
+    raise HTTPException(status_code=404, detail="Logo not found")
+
+
+@app.get("/nest_logo_banner.png", include_in_schema=False)
+def serve_nest_banner():
+    path = os.path.join(WEB_DIR, "nest_logo_banner.png")
+    if os.path.exists(path):
+        return FileResponse(path, media_type="image/png")
+    raise HTTPException(status_code=404, detail="Banner not found")
 
 
 @app.get("/health")
