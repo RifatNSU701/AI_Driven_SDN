@@ -4,6 +4,7 @@ import time
 import shutil
 import socket
 import threading
+import traceback
 import subprocess
 import webbrowser
 import urllib.request
@@ -33,17 +34,20 @@ def is_port_in_use(port: int = 8000) -> bool:
 
 
 def start_api_server():
-    if not is_port_in_use(8000):
-        uvicorn.run(
-            app,
-            host="0.0.0.0",
-            port=8000,
-            log_config=None,
-            access_log=False,
-        )
+    try:
+        if not is_port_in_use(8000):
+            uvicorn.run(
+                app,
+                host="0.0.0.0",
+                port=8000,
+                log_config=None,
+                access_log=False,
+            )
+    except Exception:
+        traceback.print_exc()
 
 
-def wait_for_server(url: str = "http://127.0.0.1:8000/health", timeout: float = 15.0) -> bool:
+def wait_for_server(url: str = "http://127.0.0.1:8000/health", timeout: float = 45.0) -> bool:
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
@@ -56,7 +60,7 @@ def wait_for_server(url: str = "http://127.0.0.1:8000/health", timeout: float = 
 
 
 def find_chromium_app_runtime() -> str | None:
-    """Locates the OS native Chromium/Edge engine for standalone frameless desktop app windows."""
+    """Locates the OS native Chromium/Edge engine for standalone frameless desktop mode."""
     candidates = []
     if sys.platform.startswith("win"):
         pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
@@ -99,7 +103,6 @@ def launch_standalone_app_window(url: str) -> bool:
 
     profile_dir = os.path.join(APP_DATA_DIR, "app_profile")
     os.makedirs(profile_dir, exist_ok=True)
-
     cmd = [
         runtime,
         f"--app={url}",
@@ -119,16 +122,18 @@ def launch_standalone_app_window(url: str) -> bool:
 def launch_desktop_suite():
     api_thread = threading.Thread(target=start_api_server, daemon=True)
     api_thread.start()
-    wait_for_server()
 
     url = "http://127.0.0.1:8000"
+    if not wait_for_server(f"{url}/health", timeout=45.0):
+        print("[ERROR] Local API server did not become ready within 45 seconds.")
+        os._exit(1)
 
     # 1. Try native pywebview if bundled
     try:
         import webview
 
         webview.create_window(
-            title="AI-SDN Cyber-SOC v3.1 — Enterprise Threat Protection Suite",
+            title="NEST — AI-Driven SDN Security Suite v3.1",
             url=url,
             width=1480,
             height=920,
