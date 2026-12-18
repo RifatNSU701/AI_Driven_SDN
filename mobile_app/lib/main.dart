@@ -1,83 +1,120 @@
 import 'dart:async';
-import 'dart:convert';
+
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
+
+import 'services/api_client.dart';
+import 'tabs/audit_settings_tab.dart';
+import 'tabs/firewall_tab.dart';
+import 'tabs/history_tab.dart';
+import 'tabs/overview_tab.dart';
+import 'theme/noc_theme.dart';
 
 void main() {
   runApp(const SdnCyberSocApp());
 }
 
-class SdnCyberSocApp extends StatelessWidget {
-  const SdnCyberSocApp({super.key});
+class SdnCyberSocApp extends StatefulWidget {
+  const SdnCyberSocApp({
+    super.key,
+    this.enableAutoSync = true,
+  });
+
+  final bool enableAutoSync;
+
+  @override
+  State<SdnCyberSocApp> createState() => _SdnCyberSocAppState();
+}
+
+class _SdnCyberSocAppState extends State<SdnCyberSocApp> {
+  bool _isDark = false;
+  bool _orientationDismissed = false;
+  String _savedApiBase = NestApiClient.cloudUrl;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.enableAutoSync) {
+      _loadPreferences();
+    }
+  }
+
+  Future<void> _loadPreferences() async {
+    final prefs = await LocalPrefs.load();
+    if (!mounted) return;
+    setState(() {
+      _isDark = prefs['isDark'] == true;
+      _orientationDismissed = prefs['orientationDismissed'] == true;
+      final savedUrl = prefs['apiBase']?.toString() ?? '';
+      if (savedUrl.isNotEmpty) {
+        _savedApiBase = savedUrl;
+      }
+    });
+  }
+
+  void _savePreferences() {
+    LocalPrefs.save({
+      'isDark': _isDark,
+      'orientationDismissed': _orientationDismissed,
+      'apiBase': _savedApiBase,
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'NEST ? AI-Driven SDN Security v3.1',
+      title: 'NEST - AI Network Intrusion Controller',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark(useMaterial3: true).copyWith(
-        scaffoldBackgroundColor: const Color(0xFF050811),
-        colorScheme: const ColorScheme.dark(
-          primary: Color(0xFF22D3EE),
-          secondary: Color(0xFF34D399),
-          surface: Color(0xFF0F172A),
-          error: Color(0xFFF43F5E),
-        ),
+      theme: buildNocTheme(Brightness.light),
+      darkTheme: buildNocTheme(Brightness.dark),
+      themeMode: _isDark ? ThemeMode.dark : ThemeMode.light,
+      home: MobileSocShell(
+        enableAutoSync: widget.enableAutoSync,
+        isDarkTheme: _isDark,
+        orientationDismissed: _orientationDismissed,
+        initialApiBase: _savedApiBase,
+        onToggleTheme: (val) {
+          setState(() => _isDark = val);
+          _savePreferences();
+        },
+        onToggleOrientation: (dismissed) {
+          setState(() => _orientationDismissed = dismissed);
+          _savePreferences();
+        },
+        onPersistApiBase: (url) {
+          setState(() => _savedApiBase = url);
+          _savePreferences();
+        },
       ),
-      home: const MobileSocShell(),
     );
   }
 }
 
 class MobileSocShell extends StatefulWidget {
-  const MobileSocShell({super.key});
+  const MobileSocShell({
+    super.key,
+    required this.enableAutoSync,
+    required this.isDarkTheme,
+    required this.orientationDismissed,
+    required this.initialApiBase,
+    required this.onToggleTheme,
+    required this.onToggleOrientation,
+    required this.onPersistApiBase,
+  });
+
+  final bool enableAutoSync;
+  final bool isDarkTheme;
+  final bool orientationDismissed;
+  final String initialApiBase;
+  final ValueChanged<bool> onToggleTheme;
+  final ValueChanged<bool> onToggleOrientation;
+  final ValueChanged<String> onPersistApiBase;
 
   @override
   State<MobileSocShell> createState() => _MobileSocShellState();
 }
 
 class _MobileSocShellState extends State<MobileSocShell> {
-  static const String cloudUrl = 'https://ai-driven-sdn.vercel.app';
-  static const String localUsbUrl = 'http://127.0.0.1:8000';
-
-  int currentTab = 0;
-  String apiBase = cloudUrl;
-  String? jwtToken;
-  String operatorName = 'admin (ADMIN)';
-  String activeModel = 'Ensemble Voting (All 5 Models)';
-  bool isConnected = false;
-  bool isBusy = false;
-  Timer? _timer;
-
-  Map<String, dynamic> stats = {
-    'total_events': 0,
-    'quarantines': 0,
-    'rate_limits': 0,
-    'avg_latency_ms': 0.04,
-    'blocked_ips': [],
-    'rate_limited_ips': [],
-    'control_plane': {
-      'controller_cpu_pct': 8.4,
-      'controller_ram_mb': 312.0,
-      'ovs_active_flows': 4,
-      'estimated_throughput_kbps': 0.0,
-    },
-  };
-
-  List<dynamic> events = [];
-  List<dynamic> benchmarks = [];
-  List<dynamic> policies = [];
-  List<dynamic> audits = [];
-  Map<String, dynamic> robustness = {};
-  Map<String, dynamic>? selectedForensicEvent;
-
-  final TextEditingController fwIpCtrl = TextEditingController(text: '10.0.0.3');
-  final TextEditingController fwRateCtrl = TextEditingController(text: '512');
-  final TextEditingController fwReasonCtrl = TextEditingController(text: 'Mobile SOC OpenFlow Policy');
-  String fwAction = 'quarantine';
-  String fwProto = 'ip';
-
-  final List<String> models = const [
+  static const List<String> _defaultModels = [
     'Ensemble Voting (All 5 Models)',
     'Random Forest',
     'Gradient Boosting',
@@ -86,911 +123,546 @@ class _MobileSocShellState extends State<MobileSocShell> {
     'Baseline Threshold',
   ];
 
+  late final NestApiClient _client;
+  int _currentTab = 0;
+  bool _isConnected = false;
+  bool _isBusy = false;
+  Timer? _pollTimer;
+  Timer? _searchDebounce;
+
+  String? _username;
+  String? _userRole;
+
+  Map<String, dynamic> _runtimeContext = {
+    'deployment_mode': 'SANDBOX_SIMULATOR',
+    'storage_mode': 'local_sqlite',
+    'total_flows': 0,
+    'active_quarantines': 0,
+    'active_rate_limits': 0,
+    'protected_hosts': ['10.10.10.1', '10.0.0.1', '10.0.0.4'],
+  };
+  Map<String, dynamic> _stats = {
+    'total_events': 0,
+    'quarantines': 0,
+    'rate_limits': 0,
+    'avg_latency_ms': 0.11,
+    'blocked_ips': <dynamic>[],
+    'rate_limited_ips': <dynamic>[],
+  };
+  String _activeModel = 'Ensemble Voting (All 5 Models)';
+  List<String> _availableModels = List<String>.from(_defaultModels);
+  List<dynamic> _firewallRules = [];
+  List<Map<String, dynamic>> _historyFlows = [];
+  int _historyTotal = 0;
+  String _historyActionFilter = '';
+  String _historySearch = '';
+  List<Map<String, dynamic>> _auditLogs = [];
+  Map<String, dynamic> _robustness = {};
+
   @override
   void initState() {
     super.initState();
-    fetchAllData();
-    _timer = Timer.periodic(const Duration(seconds: 3), (_) => fetchAllData());
+    _client = NestApiClient(baseUrl: widget.initialApiBase);
+    if (widget.enableAutoSync) {
+      _refreshAll();
+      _pollTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+        _refreshAll(silent: true);
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant MobileSocShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialApiBase != widget.initialApiBase &&
+        _client.baseUrl != widget.initialApiBase) {
+      _client.baseUrl = widget.initialApiBase;
+    }
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
-    fwIpCtrl.dispose();
-    fwRateCtrl.dispose();
-    fwReasonCtrl.dispose();
+    _pollTimer?.cancel();
+    _searchDebounce?.cancel();
     super.dispose();
   }
 
-  Map<String, String> _authHeaders() {
-    final headers = <String, String>{'Content-Type': 'application/json'};
-    if (jwtToken != null && jwtToken!.isNotEmpty) {
-      headers['Authorization'] = 'Bearer $jwtToken';
-    }
-    return headers;
-  }
-
-  void _showSnack(String msg, {bool isError = false}) {
+  void _showSnack(String message, {bool isError = false, bool showSignInAction = false}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(
+    final p = NocPalette.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
       SnackBar(
-        content: Text(msg, style: const TextStyle(color: Colors.white, fontSize: 12)),
-        backgroundColor: isError ? Colors.red.shade800 : const Color(0xFF0E7490),
-        duration: const Duration(seconds: 3),
+        content: Text(
+          message,
+          style: const TextStyle(color: Colors.white, fontSize: 12.5),
+        ),
+        backgroundColor: isError ? p.dangerText : p.textPrimary,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 4),
+        action: showSignInAction
+            ? SnackBarAction(
+                label: 'Sign In',
+                textColor: Colors.white,
+                onPressed: () => setState(() => _currentTab = 3),
+              )
+            : null,
       ),
     );
   }
 
-  Future<void> fetchAllData() async {
+  void _handleApiError(Object err, String fallbackMessage) {
+    if (err is ApiException) {
+      if (err.statusCode == 401) {
+        setState(() {
+          _client.jwtToken = null;
+          _username = null;
+          _userRole = null;
+        });
+        _showSnack(
+          'Authentication required (401): Sign in as Admin to modify rules or history.',
+          isError: true,
+          showSignInAction: true,
+        );
+      } else if (err.statusCode == 403) {
+        _showSnack(
+          'RBAC 403 Forbidden: Analyst role is read-only for mutations. Sign in as Admin.',
+          isError: true,
+          showSignInAction: true,
+        );
+      } else if (err.statusCode == 400) {
+        _showSnack(err.message, isError: true);
+      } else {
+        _showSnack(err.message, isError: true);
+      }
+    } else {
+      _showSnack(fallbackMessage, isError: true);
+    }
+  }
+
+  Future<void> _refreshAll({bool silent = false}) async {
     try {
-      final res = await Future.wait([
-        http.get(Uri.parse('$apiBase/api/stats'), headers: _authHeaders()).timeout(const Duration(seconds: 6)),
-        http.get(Uri.parse('$apiBase/api/events?limit=50'), headers: _authHeaders()).timeout(const Duration(seconds: 6)),
-        http.get(Uri.parse('$apiBase/api/models'), headers: _authHeaders()).timeout(const Duration(seconds: 6)),
-        http.get(Uri.parse('$apiBase/api/policies'), headers: _authHeaders()).timeout(const Duration(seconds: 6)),
-        http.get(Uri.parse('$apiBase/api/audit'), headers: _authHeaders()).timeout(const Duration(seconds: 6)),
-        http.get(Uri.parse('$apiBase/api/robustness'), headers: _authHeaders()).timeout(const Duration(seconds: 6)),
+      final results = await Future.wait([
+        _client.fetchDashboard(),
+        _client.fetchHistoryFlows(
+          limit: 60,
+          offset: 0,
+          action: _historyActionFilter,
+          search: _historySearch,
+        ),
+        _client.fetchAuditHistory(limit: 100),
+        _client.fetchRobustness(),
       ]);
 
-      if (res[0].statusCode == 200 && mounted) {
-        final st = jsonDecode(res[0].body) as Map<String, dynamic>;
-        final ev = jsonDecode(res[1].body) as List<dynamic>;
-        final md = jsonDecode(res[2].body) as Map<String, dynamic>;
-        final pol = jsonDecode(res[3].body) as List<dynamic>;
-        final aud = jsonDecode(res[4].body) as List<dynamic>;
-        final rob = jsonDecode(res[5].body) as Map<String, dynamic>;
+      if (!mounted) return;
+      final dash = results[0];
+      final hist = results[1];
+      final audit = results[2];
+      final rob = results[3];
 
-        setState(() {
-          isConnected = true;
-          stats = st;
-          events = ev.reversed.toList();
-          benchmarks = md['benchmarks'] ?? [];
-          policies = pol;
-          audits = aud;
-          robustness = rob;
-          activeModel = st['active_model'] ?? activeModel;
-          if (selectedForensicEvent == null && events.isNotEmpty) {
-            selectedForensicEvent = events.first;
-          }
-        });
-      }
-    } catch (_) {
-      if (mounted) setState(() => isConnected = false);
-    }
-  }
+      final rawModels = (dash['available_models'] as List?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          _defaultModels;
 
-  Future<void> simulate(String scenario) async {
-    setState(() => isBusy = true);
-    try {
-      final r = await http
-          .post(
-            Uri.parse('$apiBase/api/simulate'),
-            headers: _authHeaders(),
-            body: jsonEncode({'scenario': scenario}),
-          )
-          .timeout(const Duration(seconds: 8));
-      if (r.statusCode == 200) {
-        final data = jsonDecode(r.body);
-        await fetchAllData();
-        if (events.isNotEmpty && mounted) {
-          setState(() => selectedForensicEvent = events.first);
+      setState(() {
+        _isConnected = true;
+        if (dash['runtime_context'] is Map) {
+          _runtimeContext = Map<String, dynamic>.from(dash['runtime_context'] as Map);
         }
-        _showSnack('Flow ${data['threat_type'].toString().toUpperCase()} → ${data['action'].toString().toUpperCase()}');
-      } else {
-        _showSnack('Simulation failed (HTTP ${r.statusCode})', isError: true);
-      }
-    } catch (_) {
-      _showSnack('Cannot reach $apiBase', isError: true);
-    } finally {
-      if (mounted) setState(() => isBusy = false);
-    }
-  }
-
-  Future<void> ingestSamplePcaps() async {
-    setState(() => isBusy = true);
-    try {
-      final r = await http
-          .post(Uri.parse('$apiBase/api/pcap/analyze_samples'), headers: _authHeaders())
-          .timeout(const Duration(seconds: 15));
-      if (r.statusCode == 200) {
-        final d = jsonDecode(r.body);
-        await fetchAllData();
-        if (events.isNotEmpty && mounted) {
-          setState(() => selectedForensicEvent = events.first);
+        if (dash['stats'] is Map) {
+          _stats = Map<String, dynamic>.from(dash['stats'] as Map);
         }
-        _showSnack('Parsed ${d['files_processed']} binary .pcap files (${d['flows_evaluated']} flows evaluated)');
-      } else {
-        _showSnack('PCAP ingest error (HTTP ${r.statusCode})', isError: true);
-      }
+        _activeModel = (dash['active_model'] ?? _activeModel).toString();
+        _availableModels = rawModels.isNotEmpty ? rawModels : _defaultModels;
+        _firewallRules = (dash['firewall_rules'] as List?) ?? _firewallRules;
+
+        _historyFlows = ((hist['flows'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        _historyTotal = int.tryParse('${hist['total'] ?? _historyFlows.length}') ?? _historyFlows.length;
+
+        _auditLogs = ((audit['logs'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+
+        _robustness = rob;
+      });
     } catch (_) {
-      _showSnack('PCAP ingest failed — check server connection', isError: true);
+      // Non-destructive: retain cached state when offline or transient failure occurs.
+      if (mounted && _isConnected && !silent) {
+        _showSnack('Connection delayed. Displaying last synced data.', isError: true);
+      }
+      if (mounted) {
+        setState(() => _isConnected = false);
+      }
+    }
+  }
+
+  Future<void> _fetchHistoryOnly() async {
+    try {
+      final hist = await _client.fetchHistoryFlows(
+        limit: 60,
+        offset: 0,
+        action: _historyActionFilter,
+        search: _historySearch,
+      );
+      if (!mounted) return;
+      setState(() {
+        _historyFlows = ((hist['flows'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        _historyTotal = int.tryParse('${hist['total'] ?? _historyFlows.length}') ?? _historyFlows.length;
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _runSimulation(String scenario) async {
+    setState(() => _isBusy = true);
+    try {
+      final res = await _client.simulateScenario(scenario);
+      await _refreshAll(silent: true);
+      final threat = (res['threat_type'] ?? 'flow').toString().toUpperCase();
+      final action = (res['action'] ?? 'allow').toString().toUpperCase();
+      _showSnack('Simulated $threat -> $action');
+    } catch (e) {
+      _handleApiError(e, 'Unable to reach ${_client.baseUrl}');
     } finally {
-      if (mounted) setState(() => isBusy = false);
+      if (mounted) setState(() => _isBusy = false);
     }
   }
 
-  Future<void> switchModel(String modelName) async {
+  Future<void> _replayPcaps() async {
+    setState(() => _isBusy = true);
     try {
-      final r = await http
-          .post(
-            Uri.parse('$apiBase/api/models/select'),
-            headers: _authHeaders(),
-            body: jsonEncode({'model_name': modelName}),
-          )
-          .timeout(const Duration(seconds: 6));
-      if (r.statusCode == 403) {
-        _showSnack('RBAC 403 Forbidden: Admin role required to switch ML engine.', isError: true);
-        return;
-      }
-      if (r.statusCode == 200) {
-        await fetchAllData();
-        _showSnack('Active ML engine switched to $modelName');
-      }
-    } catch (_) {
-      _showSnack('Failed to switch model', isError: true);
-    }
-  }
-
-  Future<void> enforcePolicy() async {
-    try {
-      final r = await http
-          .post(
-            Uri.parse('$apiBase/api/policies/enforce'),
-            headers: _authHeaders(),
-            body: jsonEncode({
-              'target_ip': fwIpCtrl.text.trim(),
-              'rule_type': fwAction,
-              'rate_kbps': int.tryParse(fwRateCtrl.text.trim()) ?? 512,
-              'protocol': fwProto,
-              'reason': fwReasonCtrl.text.trim(),
-            }),
-          )
-          .timeout(const Duration(seconds: 6));
-      if (r.statusCode == 403) {
-        _showSnack('RBAC 403 Forbidden: Analyst role cannot modify OpenFlow rules.', isError: true);
-        return;
-      }
-      if (r.statusCode == 200) {
-        await fetchAllData();
-        _showSnack('Installed $fwAction rule for ${fwIpCtrl.text.trim()}');
-      }
-    } catch (_) {
-      _showSnack('Policy enforcement failed', isError: true);
-    }
-  }
-
-  Future<void> unblockIp(String ip) async {
-    try {
-      final r = await http
-          .post(
-            Uri.parse('$apiBase/api/policies/unblock'),
-            headers: _authHeaders(),
-            body: jsonEncode({'target_ip': ip}),
-          )
-          .timeout(const Duration(seconds: 6));
-      if (r.statusCode == 403) {
-        _showSnack('RBAC 403 Forbidden: Admin role required to unblock hosts.', isError: true);
-        return;
-      }
-      if (r.statusCode == 200) {
-        await fetchAllData();
-        _showSnack('Unblocked host $ip');
-      }
-    } catch (_) {
-      _showSnack('Failed to unblock $ip', isError: true);
-    }
-  }
-
-  Future<void> runRobustnessSuite() async {
-    setState(() => isBusy = true);
-    try {
-      final r = await http
-          .post(Uri.parse('$apiBase/api/robustness/run'), headers: _authHeaders())
-          .timeout(const Duration(seconds: 15));
-      if (r.statusCode == 200) {
-        await fetchAllData();
-        _showSnack('Robustness & Evasion suite completed');
-      }
-    } catch (_) {
-      _showSnack('Failed to run robustness suite', isError: true);
+      final res = await _client.replaySamplePcaps();
+      await _refreshAll(silent: true);
+      _showSnack('Replayed ${res['files_processed']} .pcap captures (${res['flows_evaluated']} flows).');
+    } catch (e) {
+      _handleApiError(e, 'Sample .pcap replay failed.');
     } finally {
-      if (mounted) setState(() => isBusy = false);
+      if (mounted) setState(() => _isBusy = false);
     }
   }
 
-  Future<void> clearEvents() async {
+  Future<void> _selectModel(String modelName) async {
     try {
-      final r = await http
-          .delete(Uri.parse('$apiBase/api/events/clear'), headers: _authHeaders())
-          .timeout(const Duration(seconds: 6));
-      if (r.statusCode == 403) {
-        _showSnack('RBAC 403 Forbidden: Analyst role cannot clear SOC logs.', isError: true);
-        return;
-      }
-      if (r.statusCode == 200) {
-        setState(() => selectedForensicEvent = null);
-        await fetchAllData();
-        _showSnack('Telemetry log & active blocks cleared');
-      }
-    } catch (_) {
-      _showSnack('Failed to clear telemetry', isError: true);
+      await _client.selectModel(modelName);
+      await _refreshAll(silent: true);
+      _showSnack('Active detection model set to $modelName');
+    } catch (e) {
+      _handleApiError(e, 'Failed to switch detection model.');
     }
   }
 
-  void openServerModal() {
-    final userCtrl = TextEditingController(text: 'admin');
-    final passCtrl = TextEditingController(text: 'Admin@SDN2026');
-    final urlCtrl = TextEditingController(text: apiBase);
+  Future<void> _applyFirewallRule({
+    required String targetIp,
+    required String policy,
+    int? rateLimitKbps,
+    String reason = 'Mobile SOC Policy',
+  }) async {
+    try {
+      final res = await _client.upsertFirewallRule(
+        targetIp: targetIp,
+        policy: policy,
+        rateLimitKbps: rateLimitKbps,
+        reason: reason,
+      );
+      await _refreshAll(silent: true);
+      final rule = res['rule'] is Map ? res['rule'] as Map : const {};
+      _showSnack('Applied ${rule['policy'] ?? policy} on ${rule['target_ip'] ?? targetIp}');
+    } catch (e) {
+      _handleApiError(e, 'Failed to apply firewall rule.');
+    }
+  }
 
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF0F172A),
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.only(
-          left: 16,
-          right: 16,
-          top: 16,
-          bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('🔐 NEST v3.1 JWT Login & Endpoint Config',
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => urlCtrl.text = cloudUrl,
-                    child: const Text('☁️ Vercel Cloud', style: TextStyle(fontSize: 11)),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => urlCtrl.text = localUsbUrl,
-                    child: const Text('🔌 Local USB', style: TextStyle(fontSize: 11)),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: urlCtrl,
-              decoration: const InputDecoration(
-                labelText: 'FastAPI Server URL (no trailing slash)',
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () {
-                      userCtrl.text = 'admin';
-                      passCtrl.text = 'Admin@SDN2026';
-                    },
-                    child: const Text('Fill Admin', style: TextStyle(fontSize: 11)),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () {
-                      userCtrl.text = 'analyst';
-                      passCtrl.text = 'Analyst@SDN2026';
-                    },
-                    child: const Text('Fill Analyst (RBAC)', style: TextStyle(fontSize: 11)),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: userCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Operator Username',
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: passCtrl,
-              obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'Password',
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: () async {
-                  final cleanedUrl = urlCtrl.text.trim().replaceAll(RegExp(r'/+$'), '');
-                  setState(() => apiBase = cleanedUrl);
-                  try {
-                    final r = await http
-                        .post(
-                          Uri.parse('$apiBase/api/auth/login'),
-                          headers: {'Content-Type': 'application/json'},
-                          body: jsonEncode({
-                            'username': userCtrl.text.trim(),
-                            'password': passCtrl.text,
-                          }),
-                        )
-                        .timeout(const Duration(seconds: 8));
-                    if (r.statusCode == 200) {
-                      final d = jsonDecode(r.body);
-                      setState(() {
-                        jwtToken = d['access_token'];
-                        operatorName = '${d['user']['username']} (${d['user']['role'].toString().toUpperCase()})';
-                      });
-                      _showSnack('Signed in as $operatorName');
-                    } else {
-                      _showSnack('Login rejected (HTTP ${r.statusCode})', isError: true);
-                    }
-                  } catch (_) {
-                    _showSnack('Endpoint updated, but login could not reach $apiBase', isError: true);
-                  }
-                  if (ctx.mounted) Navigator.pop(ctx);
-                  fetchAllData();
-                },
-                child: const Text('Authenticate & Sync'),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+  Future<void> _deleteFirewallRule(String targetIp) async {
+    try {
+      final res = await _client.deleteFirewallRule(targetIp);
+      await _refreshAll(silent: true);
+      _showSnack('Unblocked $targetIp (${res['removed_count'] ?? 0} rule removed)');
+    } catch (e) {
+      _handleApiError(e, 'Failed to remove rule for $targetIp.');
+    }
+  }
+
+  Future<void> _deleteSingleFlow(int flowId) async {
+    try {
+      await _client.deleteFlow(flowId);
+      await _refreshAll(silent: true);
+      _showSnack('Deleted flow entry #$flowId');
+    } catch (e) {
+      _handleApiError(e, 'Failed to delete flow #$flowId.');
+    }
+  }
+
+  Future<void> _clearFlowHistory() async {
+    try {
+      final res = await _client.clearFlowHistory();
+      await _refreshAll(silent: true);
+      _showSnack('Cleared ${res['deleted_count'] ?? 0} flow records.');
+    } catch (e) {
+      _handleApiError(e, 'Failed to clear flow history.');
+    }
+  }
+
+  Future<void> _clearAuditHistory() async {
+    try {
+      await _client.clearAuditHistory();
+      await _refreshAll(silent: true);
+      _showSnack('Audit log cleared and reset event recorded.');
+    } catch (e) {
+      _handleApiError(e, 'Failed to clear audit log.');
+    }
+  }
+
+  Future<void> _runRobustnessSuite() async {
+    setState(() => _isBusy = true);
+    try {
+      final res = await _client.runRobustnessSuite();
+      await _refreshAll(silent: true);
+      _showSnack('Robustness suite completed (${res['pass_rate_pct']}% pass).');
+    } catch (e) {
+      _handleApiError(e, 'Failed to run robustness suite.');
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
+    }
+  }
+
+  Future<bool> _login({required String username, required String password}) async {
+    try {
+      final res = await _client.login(username: username, password: password);
+      final user = res['user'] is Map ? Map<String, dynamic>.from(res['user'] as Map) : <String, dynamic>{};
+      setState(() {
+        _client.jwtToken = res['access_token']?.toString();
+        _username = user['username']?.toString() ?? username;
+        _userRole = user['role']?.toString() ?? 'analyst';
+      });
+      await _refreshAll(silent: true);
+      _showSnack('Signed in as $_username (${(_userRole ?? '').toUpperCase()})');
+      return true;
+    } catch (e) {
+      _handleApiError(e, 'Sign in failed.');
+      return false;
+    }
+  }
+
+  void _signOut() {
+    setState(() {
+      _client.jwtToken = null;
+      _username = null;
+      _userRole = null;
+    });
+    _showSnack('Signed out to Guest session.');
+  }
+
+  Future<void> _updateEndpoint(String rawUrl) async {
+    final cleaned = rawUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (cleaned.isEmpty) {
+      _showSnack('Enter a valid server URL.', isError: true);
+      return;
+    }
+    _client.baseUrl = cleaned;
+    widget.onPersistApiBase(cleaned);
+    await _refreshAll();
+    _showSnack('Server endpoint set to $cleaned');
   }
 
   @override
   Widget build(BuildContext context) {
-    final cp = stats['control_plane'] ?? {};
-    final List blocked = stats['blocked_ips'] ?? [];
-    final List throttled = stats['rate_limited_ips'] ?? [];
-    final List allIsolated = [...blocked, ...throttled];
+    final p = NocPalette.of(context);
+    final activeQuarantines = int.tryParse('${_runtimeContext['active_quarantines'] ?? 0}') ?? 0;
+    final activeRateLimits = int.tryParse('${_runtimeContext['active_rate_limits'] ?? 0}') ?? 0;
+    final enforcedTotal = activeQuarantines + activeRateLimits;
+    final hasThreat = enforcedTotal > 0;
+
+    final storageMode = (_runtimeContext['storage_mode'] ?? 'local_sqlite').toString();
+    final deployMode = (_runtimeContext['deployment_mode'] ?? 'SANDBOX_SIMULATOR').toString();
+    final protectedSet = Set<String>.from(
+      ((_runtimeContext['protected_hosts'] as List?) ?? const ['10.10.10.1', '10.0.0.1', '10.0.0.4'])
+          .map((e) => e.toString()),
+    );
+
+    final isLiveSwitch = deployMode == 'LIVE_OPENFLOW';
+    final isCloud = storageMode == 'supabase_cloud';
 
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0F172A),
+        toolbarHeight: 74,
+        titleSpacing: 14,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                ClipRRect(borderRadius: BorderRadius.circular(6), child: Image.asset('assets/nest_logo.png', width: 24, height: 24, fit: BoxFit.cover)),
-                const SizedBox(width: 8),
-                const Text('NEST v3.1',
-                    style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.bold)),
-                const SizedBox(width: 8),
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: isConnected ? Colors.greenAccent : Colors.orangeAccent,
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: Image.asset(
+                    'assets/nest_logo.png',
+                    width: 24,
+                    height: 24,
+                    fit: BoxFit.cover,
                   ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'NEST',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: p.textPrimary,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'AI SDN Controller',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w400,
+                      color: p.textMuted,
+                    ),
+                  ),
+                ),
+                StatusPill(
+                  label: hasThreat ? 'Threat Contained ($enforcedTotal)' : 'Network Healthy',
+                  tone: hasThreat ? PillTone.danger : PillTone.healthy,
+                  showDot: true,
                 ),
               ],
             ),
-            Text(
-              '$operatorName • CPU: ${cp['controller_cpu_pct'] ?? 8.4}% • Flows: ${cp['ovs_active_flows'] ?? 4}',
-              style: const TextStyle(fontSize: 10.5, color: Colors.cyanAccent),
+            const SizedBox(height: 6),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  StatusPill(
+                    label: isCloud ? 'Supabase Cloud' : 'Local SQLite',
+                    tone: isCloud ? PillTone.accent : PillTone.warning,
+                  ),
+                  const SizedBox(width: 6),
+                  StatusPill(
+                    label: isLiveSwitch ? 'Live Switch' : 'Sandbox Demo',
+                    tone: isLiveSwitch ? PillTone.healthy : PillTone.neutral,
+                  ),
+                  const SizedBox(width: 6),
+                  StatusPill(
+                    label: _isConnected ? 'Synced' : 'Offline Cache',
+                    tone: _isConnected ? PillTone.healthy : PillTone.warning,
+                  ),
+                  if (_isBusy) ...[
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: p.accent),
+                    ),
+                  ],
+                ],
+              ),
             ),
           ],
         ),
-        actions: [
-          if (isBusy)
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 10),
-              child: Center(
-                child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-              ),
-            ),
-          IconButton(
-            icon: const Icon(Icons.delete_sweep_outlined),
-            tooltip: 'Reset Telemetry (Admin)',
-            onPressed: clearEvents,
-          ),
-          IconButton(
-            icon: const Icon(Icons.manage_accounts_outlined),
-            tooltip: 'JWT RBAC & Server Settings',
-            onPressed: openServerModal,
-          ),
-        ],
       ),
       body: IndexedStack(
-        index: currentTab,
+        index: _currentTab,
         children: [
-          _buildCommandCenterTab(allIsolated),
-          _buildXaiForensicsTab(),
-          _buildFirewallTab(),
-          _buildRobustnessAndAuditTab(),
+          OverviewTab(
+            runtimeContext: _runtimeContext,
+            stats: _stats,
+            firewallRules: _firewallRules,
+            robustness: _robustness,
+            activeModel: _activeModel,
+            availableModels: _availableModels,
+            orientationDismissed: widget.orientationDismissed,
+            isBusy: _isBusy,
+            onRefresh: () => _refreshAll(),
+            onToggleOrientation: widget.onToggleOrientation,
+            onSelectModel: _selectModel,
+            onSimulate: _runSimulation,
+            onReplayPcaps: _replayPcaps,
+            onApplyRule: _applyFirewallRule,
+            onUnblockHost: _deleteFirewallRule,
+          ),
+          HistoryTab(
+            flows: _historyFlows,
+            totalFlows: _historyTotal,
+            selectedAction: _historyActionFilter,
+            searchQuery: _historySearch,
+            protectedHosts: protectedSet,
+            onSearchChanged: (query) {
+              _historySearch = query;
+              _searchDebounce?.cancel();
+              _searchDebounce = Timer(const Duration(milliseconds: 220), _fetchHistoryOnly);
+            },
+            onActionFilterChanged: (action) {
+              setState(() => _historyActionFilter = action);
+              _fetchHistoryOnly();
+            },
+            onRefresh: () => _refreshAll(),
+            onClearHistory: _clearFlowHistory,
+            onDeleteFlow: _deleteSingleFlow,
+            onQuarantineHost: (ip) => _applyFirewallRule(
+              targetIp: ip,
+              policy: 'QUARANTINE',
+              reason: 'Manual Quarantine from Mobile History',
+            ),
+            onUnblockHost: _deleteFirewallRule,
+          ),
+          FirewallTab(
+            firewallRules: _firewallRules,
+            onRefresh: () => _refreshAll(),
+            onApplyRule: _applyFirewallRule,
+            onDeleteRule: _deleteFirewallRule,
+          ),
+          AuditSettingsTab(
+            apiBase: _client.baseUrl,
+            currentUsername: _username,
+            currentRole: _userRole,
+            isDarkTheme: widget.isDarkTheme,
+            auditLogs: _auditLogs,
+            robustness: _robustness,
+            isBusy: _isBusy,
+            onRefresh: () => _refreshAll(),
+            onToggleTheme: widget.onToggleTheme,
+            onUpdateEndpoint: _updateEndpoint,
+            onLogin: _login,
+            onSignOut: _signOut,
+            onClearAuditLogs: _clearAuditHistory,
+            onRunRobustness: _runRobustnessSuite,
+          ),
         ],
       ),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: currentTab,
-        backgroundColor: const Color(0xFF0F172A),
-        onDestinationSelected: (idx) => setState(() => currentTab = idx),
+        selectedIndex: _currentTab,
+        onDestinationSelected: (idx) => setState(() => _currentTab = idx),
         destinations: const [
-          NavigationDestination(icon: Icon(Icons.radar), label: 'Command'),
-          NavigationDestination(icon: Icon(Icons.psychology), label: 'XAI Lab'),
-          NavigationDestination(icon: Icon(Icons.security), label: 'Firewall'),
-          NavigationDestination(icon: Icon(Icons.verified_outlined), label: 'Robustness'),
+          NavigationDestination(
+            icon: Icon(Icons.dashboard_outlined),
+            selectedIcon: Icon(Icons.dashboard),
+            label: 'Overview',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.timeline_outlined),
+            label: 'History',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.shield_outlined),
+            selectedIcon: Icon(Icons.shield),
+            label: 'Firewall',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.tune_outlined),
+            label: 'Audit & Settings',
+          ),
         ],
       ),
-    );
-  }
-
-  Widget _buildCommandCenterTab(List allIsolated) {
-    final bool hasThreat = allIsolated.isNotEmpty;
-    return RefreshIndicator(
-      onRefresh: fetchAllData,
-      child: ListView(
-        padding: const EdgeInsets.all(12),
-        children: [
-          Container(
-            padding: const EdgeInsets.all(11),
-            decoration: BoxDecoration(
-              color: hasThreat ? const Color(0xFF4C0519) : const Color(0xFF064E3B).withOpacity(0.45),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: hasThreat ? Colors.redAccent : Colors.greenAccent),
-            ),
-            child: Text(
-              hasThreat
-                  ? 'THREAT CONTAINED: Host(s) ${allIsolated.join(", ")} enforced on OVS s1. Tap chip below to unblock.'
-                  : 'NETWORK HEALTHY ($apiBase): OpenFlow 1.3 Switch s1 operating at 0% benign loss.',
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-            ),
-          ),
-          const SizedBox(height: 10),
-          GridView.count(
-            crossAxisCount: 2,
-            crossAxisSpacing: 8,
-            mainAxisSpacing: 8,
-            childAspectRatio: 2.2,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            children: [
-              _kpiTile('Telemetry Windows', '${stats['total_events']}', Colors.cyanAccent),
-              _kpiTile('Quarantines', '${stats['quarantines']}', Colors.redAccent),
-              _kpiTile('ML Latency', '${stats['avg_latency_ms']} ms', Colors.greenAccent),
-              _kpiTile('Enforced Hosts', '${allIsolated.length}', Colors.amberAccent),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-            decoration: BoxDecoration(
-              color: const Color(0xFF0F172A),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: Colors.white12),
-            ),
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<String>(
-                value: models.contains(activeModel) ? activeModel : models.first,
-                isExpanded: true,
-                items: models
-                    .map((m) => DropdownMenuItem(value: m, child: Text('Engine: $m', style: const TextStyle(fontSize: 12.5))))
-                    .toList(),
-                onChanged: (val) {
-                  if (val != null) switchModel(val);
-                },
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          const Text('⚡ 6-CLASS SDN TRAFFIC, ATTACK & PCAP ENGINE',
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              _simButton('🟢 Normal (h2)', 'benign', Colors.teal),
-              _simButton('🌿 Mint VM', 'mint_benign', Colors.green),
-              _simButton('🔵 iperf3 Burst', 'high_vol', Colors.blue),
-              _simButton('🕵️ Stealth Scan', 'stealth_scan', Colors.amber),
-              _simButton('🟠 Nmap Scan', 'port_scan', Colors.orange),
-              _simButton('🔴 SYN Flood', 'syn_flood', Colors.redAccent),
-              _simButton('💥 UDP Flood', 'udp_flood', Colors.deepOrange),
-              _simButton('🐉 Kali Attack', 'kali_attack', Colors.purpleAccent),
-            ],
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF4F46E5),
-                foregroundColor: Colors.white,
-              ),
-              icon: const Icon(Icons.inventory_2_outlined, size: 16),
-              label: const Text('📦 Ingest 4 Binary Lab .pcap Captures', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-              onPressed: ingestSamplePcaps,
-            ),
-          ),
-          const SizedBox(height: 10),
-          if (allIsolated.isNotEmpty) ...[
-            const Text('🛡️ ACTIVE CONTAINMENT (TAP TO UNBLOCK — ADMIN)',
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.redAccent)),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 8,
-              children: allIsolated
-                  .map((ip) => ActionChip(
-                        avatar: const Icon(Icons.lock_open, size: 14, color: Colors.white),
-                        backgroundColor: Colors.red.shade900,
-                        label: Text('Unblock $ip', style: const TextStyle(fontSize: 11.5)),
-                        onPressed: () => unblockIp(ip.toString()),
-                      ))
-                  .toList(),
-            ),
-            const SizedBox(height: 10),
-          ],
-          const Text('🚨 LIVE TELEMETRY (TAP ANY CARD FOR XAI FORENSICS)',
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
-          const SizedBox(height: 6),
-          ...events.take(25).map((e) {
-            final bool isBlock = e['action'] == 'quarantine';
-            return Card(
-              color: const Color(0xFF0F172A),
-              margin: const EdgeInsets.only(bottom: 8),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
-                side: BorderSide(color: isBlock ? Colors.redAccent.withOpacity(0.5) : Colors.white10),
-              ),
-              child: InkWell(
-                onTap: () {
-                  setState(() {
-                    selectedForensicEvent = e;
-                    currentTab = 1;
-                  });
-                },
-                child: Padding(
-                  padding: const EdgeInsets.all(10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text('${e['src_ip']} → ${e['dst_ip']}',
-                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: isBlock ? Colors.redAccent.withOpacity(0.2) : Colors.greenAccent.withOpacity(0.2),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              '${e['action']} • ${e['threat_type']}'.toUpperCase(),
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold,
-                                color: isBlock ? Colors.redAccent : Colors.greenAccent,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Rate: ${e['pkt_rate']} p/s | Ports: ${e['unique_dst_ports']} | Drift Z: ${e['drift_index'] ?? '-'} | ${e['inference_latency_ms']} ms',
-                        style: const TextStyle(fontSize: 11, color: Colors.white70),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        '${e['explanation'] ?? ''}',
-                        style: const TextStyle(fontSize: 11, color: Colors.cyanAccent),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          }),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildXaiForensicsTab() {
-    final ev = selectedForensicEvent ?? (events.isNotEmpty ? events.first : null);
-    final Map<String, dynamic> xai = (ev != null && ev['xai_contributions'] != null)
-        ? Map<String, dynamic>.from(ev['xai_contributions'])
-        : {'flow_count': 20.0, 'pkt_rate': 20.0, 'byte_rate': 15.0, 'mean_pkt_size': 15.0, 'unique_dst_ports': 15.0, 'syn_ratio': 15.0};
-    final Map<String, dynamic> votes = (ev != null && ev['model_votes'] != null)
-        ? Map<String, dynamic>.from(ev['model_votes'])
-        : {};
-
-    return ListView(
-      padding: const EdgeInsets.all(12),
-      children: [
-        const Text('🔬 MATHEMATICAL PER-FLOW XAI ATTRIBUTION',
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.cyanAccent)),
-        const SizedBox(height: 8),
-        if (ev == null)
-          const Text('Trigger any traffic scenario or PCAP capture on the Command tab to inspect mathematical XAI weights.')
-        else
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFF0F172A),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: Colors.white12),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('${ev['src_ip']} → ${ev['dst_ip']} [${ev['threat_type'].toString().toUpperCase()}]',
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 4),
-                Text('Drift Z-Score: ${ev['drift_index'] ?? 0.5} • Action: ${ev['action'].toString().toUpperCase()}',
-                    style: const TextStyle(fontSize: 11.5, color: Colors.amberAccent)),
-                const SizedBox(height: 8),
-                Text('${ev['explanation']}', style: const TextStyle(fontSize: 11.5, color: Colors.white70)),
-                const Divider(height: 20),
-                ...xai.entries.map((entry) {
-                  final double pct = double.tryParse(entry.value.toString()) ?? 0.0;
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(entry.key, style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace')),
-                            Text('$pct%', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Colors.cyanAccent)),
-                          ],
-                        ),
-                        const SizedBox(height: 3),
-                        LinearProgressIndicator(
-                          value: (pct / 100.0).clamp(0.0, 1.0),
-                          backgroundColor: Colors.white10,
-                          color: Colors.cyanAccent,
-                          minHeight: 6,
-                        ),
-                      ],
-                    ),
-                  );
-                }),
-                if (votes.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  const Text('5-Detector Consensus Votes:', style: TextStyle(fontSize: 11, color: Colors.grey)),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: votes.entries.map((v) {
-                      final bool flagged = v.value == 1;
-                      return Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: flagged ? Colors.redAccent.withOpacity(0.2) : Colors.greenAccent.withOpacity(0.2),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          '${v.key}: ${flagged ? "ANOMALY" : "NORMAL"}',
-                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: flagged ? Colors.redAccent : Colors.greenAccent),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        const SizedBox(height: 16),
-        const Text('📊 5-ALGORITHM BENCHMARK TABLE (5,000 FLOWS)',
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.cyanAccent)),
-        const SizedBox(height: 8),
-        ...benchmarks.map((b) => Card(
-              color: const Color(0xFF0F172A),
-              margin: const EdgeInsets.only(bottom: 6),
-              child: ListTile(
-                dense: true,
-                title: Text('${b['model']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                subtitle: Text(
-                  'Precision: ${b['precision']} | Recall: ${b['recall']} | FPR: ${b['false_positive_rate']}',
-                  style: const TextStyle(fontSize: 11),
-                ),
-                trailing: Text(
-                  'F1: ${b['f1_score']}\n${b['latency_ms_per_sample']} ms',
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.greenAccent),
-                ),
-              ),
-            )),
-      ],
-    );
-  }
-
-  Widget _buildFirewallTab() {
-    return ListView(
-      padding: const EdgeInsets.all(12),
-      children: [
-        const Text('🔥 OPENFLOW 1.3 FLOW & METER RULE BUILDER (ADMIN RBAC)',
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.cyanAccent)),
-        const SizedBox(height: 8),
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: const Color(0xFF0F172A),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: Colors.white12),
-          ),
-          child: Column(
-            children: [
-              TextField(
-                controller: fwIpCtrl,
-                decoration: const InputDecoration(labelText: 'Target Source IP', isDense: true, border: OutlineInputBorder()),
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      value: fwAction,
-                      decoration: const InputDecoration(labelText: 'Action', isDense: true, border: OutlineInputBorder()),
-                      items: const [
-                        DropdownMenuItem(value: 'quarantine', child: Text('Quarantine (Drop)')),
-                        DropdownMenuItem(value: 'rate_limit', child: Text('Rate-Limit (Meter)')),
-                        DropdownMenuItem(value: 'whitelist', child: Text('Whitelist')),
-                      ],
-                      onChanged: (v) => setState(() => fwAction = v ?? 'quarantine'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: fwRateCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Rate (kbps)', isDense: true, border: OutlineInputBorder()),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      icon: const Icon(Icons.gavel, size: 16),
-                      label: const Text('Install OpenFlow Rule'),
-                      onPressed: enforcePolicy,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(backgroundColor: Colors.green.shade800),
-                    onPressed: () => unblockIp(fwIpCtrl.text.trim()),
-                    child: const Text('Unblock IP'),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        const Text('🛡️ ACTIVE OPENFLOW 1.3 POLICY RULES',
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.cyanAccent)),
-        const SizedBox(height: 6),
-        ...policies.map((p) => Card(
-              color: const Color(0xFF0F172A),
-              margin: const EdgeInsets.only(bottom: 6),
-              child: ListTile(
-                dense: true,
-                title: Text('${p['target_ip']} • ${p['rule_type'].toString().toUpperCase()}',
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
-                subtitle: Text('Priority: ${p['priority']} • ${p['reason']}', style: const TextStyle(fontSize: 11)),
-                trailing: p['rule_type'] != 'whitelist'
-                    ? TextButton(
-                        onPressed: () => unblockIp(p['target_ip'].toString()),
-                        child: const Text('Unblock', style: TextStyle(color: Colors.greenAccent)),
-                      )
-                    : const Text('Protected', style: TextStyle(fontSize: 11, color: Colors.grey)),
-              ),
-            )),
-      ],
-    );
-  }
-
-  Widget _buildRobustnessAndAuditTab() {
-    final List scenarios = robustness['scenarios'] ?? [];
-    return ListView(
-      padding: const EdgeInsets.all(12),
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Expanded(
-              child: Text(
-                '🧪 ROBUSTNESS: ${robustness['pass_rate_pct'] ?? 100}% (${robustness['max_throughput_flows_per_sec'] ?? 608420} flows/s)',
-                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Colors.greenAccent),
-              ),
-            ),
-            ElevatedButton(
-              onPressed: runRobustnessSuite,
-              child: const Text('Re-Run Suite', style: TextStyle(fontSize: 11)),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        ...scenarios.map((s) => Card(
-              color: const Color(0xFF0F172A),
-              margin: const EdgeInsets.only(bottom: 6),
-              child: ListTile(
-                dense: true,
-                title: Text('${s['name']}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                subtitle: Text('${s['category']} • Expected: ${s['expected']} • Actual: ${s['actual']}',
-                    style: const TextStyle(fontSize: 11)),
-                trailing: Text(
-                  s['passed'] == true ? 'PASS\n${s['latency_ms']}ms' : 'FAIL',
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Colors.greenAccent),
-                ),
-              ),
-            )),
-        const SizedBox(height: 14),
-        const Text('📋 ROLE-BASED SOC OPERATOR AUDIT TRAIL',
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.cyanAccent)),
-        const SizedBox(height: 6),
-        ...audits.take(15).map((a) => Card(
-              color: const Color(0xFF0F172A),
-              margin: const EdgeInsets.only(bottom: 6),
-              child: ListTile(
-                dense: true,
-                title: Text('${a['action']} (${a['username']} - ${a['role']})',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                subtitle: Text('${a['details']} • ${a['timestamp']}', style: const TextStyle(fontSize: 11)),
-              ),
-            )),
-      ],
-    );
-  }
-
-  Widget _kpiTile(String title, String value, Color color) {
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: const Color(0xFF0F172A),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.white12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text(title, style: const TextStyle(fontSize: 11, color: Colors.white60)),
-          const SizedBox(height: 3),
-          Text(value, style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: color)),
-        ],
-      ),
-    );
-  }
-
-  Widget _simButton(String label, String scenario, Color color) {
-    return ElevatedButton(
-      style: ElevatedButton.styleFrom(
-        backgroundColor: color.withOpacity(0.22),
-        foregroundColor: Colors.white,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-      ),
-      onPressed: () => simulate(scenario),
-      child: Text(label),
     );
   }
 }

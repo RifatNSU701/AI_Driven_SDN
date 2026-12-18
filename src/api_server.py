@@ -1,40 +1,46 @@
-import os
-import sys
-import time
-import json
 import base64
 import ctypes
+import ipaddress
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
 from typing import Optional
-from fastapi import FastAPI, Depends, HTTPException, Header
+
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from src.database import (
-    User,
-    SecurityEvent,
-    PolicyRule,
-    AuditLog,
-    init_db,
-    get_db,
-)
 from src.auth import (
-    hash_password,
-    verify_password,
     create_access_token,
     decode_access_token,
     get_current_user,
-    seed_default_accounts,
+    hash_password,
     log_audit,
+    seed_default_accounts,
+    verify_password,
+)
+from src.database import (
+    ProtectedHostError,
+    User,
+    db_store,
+    format_iso_datetime,
+    format_iso_hms,
+    get_db,
+    init_db,
 )
 from src.ml_engine import ml_engine
+from src.observability import generate_executive_markdown_report, generate_prometheus_metrics
 from src.pcap_ingest import generate_sample_pcap_files, parse_pcap_bytes
-from src.observability import generate_prometheus_metrics, generate_executive_markdown_report
 from src.robustness_suite import run_robustness_suite
 
 app = FastAPI(
-    title="NEST ? AI-Driven SDN Security Enterprise API",
+    title="NEST — AI-Driven SDN Security Enterprise API",
     version="3.1.0",
 )
 
@@ -57,22 +63,35 @@ APP_DATA_DIR = os.path.join(os.path.expanduser("~"), ".ai_sdn_cybersoc")
 
 MODEL_DIR = os.path.join(BASE_DIR, "models")
 WEB_DIR = os.path.join(BASE_DIR, "src", "web")
-LOG_DIR = (
-    "/tmp/logs"
-    if IS_VERCEL
-    else (os.path.join(APP_DATA_DIR, "logs") if IS_FROZEN else os.path.join(BASE_DIR, "logs"))
-)
-PCAP_DIR = (
-    "/tmp/pcaps"
-    if IS_VERCEL
-    else (os.path.join(APP_DATA_DIR, "pcaps") if IS_FROZEN else os.path.join(BASE_DIR, "data", "pcaps"))
+
+
+def _resolve_runtime_dir(subpath: str, vercel_dir: str) -> str:
+    if IS_VERCEL:
+        os.makedirs(vercel_dir, exist_ok=True)
+        return vercel_dir
+    candidates = [
+        os.path.join(APP_DATA_DIR, subpath) if IS_FROZEN else os.path.join(BASE_DIR, subpath),
+        os.path.join(tempfile.gettempdir(), "ai_sdn_cybersoc", subpath),
+    ]
+    for path in candidates:
+        try:
+            os.makedirs(path, exist_ok=True)
+            return path
+        except OSError:
+            continue
+    return vercel_dir
+
+
+LOG_DIR = _resolve_runtime_dir("logs", "/tmp/logs")
+PCAP_DIR = _resolve_runtime_dir(
+    "pcaps" if IS_FROZEN else os.path.join("data", "pcaps"),
+    "/tmp/pcaps",
 )
 
 EVENTS_FILE = os.path.join(LOG_DIR, "security_events.json")
 METRICS_FILE = os.path.join(MODEL_DIR, "evaluation_metrics.json")
 IMPORTANCE_FILE = os.path.join(MODEL_DIR, "feature_importances.json")
 
-os.makedirs(LOG_DIR, exist_ok=True)
 if not IS_VERCEL and not IS_FROZEN:
     os.makedirs(WEB_DIR, exist_ok=True)
 
@@ -95,23 +114,259 @@ RUNTIME_CONFIG = {
 }
 
 if not os.path.exists(EVENTS_FILE):
-    with open(EVENTS_FILE, "w") as f:
-        json.dump([], f)
+    try:
+        with open(EVENTS_FILE, "w", encoding="utf-8") as f:
+            json.dump([], f)
+    except OSError:
+        pass
 
 
-def verify_admin_rbac(authorization: Optional[str] = Header(default=None)) -> tuple[str, str]:
-    """Enforces strict RBAC: rejects 'analyst' tokens with HTTP 403 on destructive admin actions."""
+def get_deployment_mode() -> str:
+    explicit = (os.getenv("SDN_DEPLOYMENT_MODE") or os.getenv("DEPLOYMENT_MODE") or "").strip().upper()
+    if explicit in ("LIVE_OPENFLOW", "SANDBOX_SIMULATOR"):
+        return explicit
+    if os.getenv("OPENFLOW_LIVE", "").strip().lower() in ("1", "true", "yes"):
+        return "LIVE_OPENFLOW"
+    if not IS_VERCEL and not IS_FROZEN and os.name != "nt":
+        if shutil.which("ovs-vsctl") and os.path.exists("/var/run/openvswitch/db.sock"):
+            return "LIVE_OPENFLOW"
+    return "SANDBOX_SIMULATOR"
+
+
+def build_runtime_context(summary: Optional[dict] = None) -> dict:
+    s = summary or db_store.get_metrics_summary()
+    return {
+        "deployment_mode": get_deployment_mode(),
+        "storage_mode": s["storage_mode"],
+        "total_flows": s["total_flows"],
+        "active_quarantines": s["active_quarantines"],
+        "active_rate_limits": s["active_rate_limits"],
+        "protected_hosts": s["protected_hosts"],
+    }
+
+
+def _decode_admin_header(authorization: Optional[str], allow_anonymous: bool) -> tuple[str, str]:
     if not authorization:
-        return ("admin", "admin")
+        if allow_anonymous:
+            return ("admin", "admin")
+        raise HTTPException(status_code=401, detail="Admin Bearer JWT required")
     scheme, _, token = authorization.partition(" ")
     if scheme.lower() != "bearer" or not token:
         raise HTTPException(status_code=401, detail="Invalid authorization header")
     payload = decode_access_token(token)
+    if not payload or "sub" not in payload:
+        raise HTTPException(status_code=401, detail="Invalid or expired JWT token")
     role = payload.get("role", "analyst")
     username = payload.get("sub", "operator")
     if role != "admin":
-        raise HTTPException(status_code=403, detail="RBAC Policy: Admin role required for firewall/log modifications")
+        raise HTTPException(
+            status_code=403,
+            detail="RBAC Policy: Admin role required for firewall/history modifications",
+        )
     return (username, role)
+
+
+def verify_admin_rbac(authorization: Optional[str] = Header(default=None)) -> tuple[str, str]:
+    """Backward-compatible RBAC check for legacy UI routes: rejects analyst JWT with HTTP 403."""
+    return _decode_admin_header(authorization, allow_anonymous=True)
+
+
+def require_admin_jwt(authorization: Optional[str] = Header(default=None)) -> tuple[str, str]:
+    """Strict Admin JWT enforcement: requires valid Bearer JWT with role='admin'."""
+    return _decode_admin_header(authorization, allow_anonymous=False)
+
+
+def _normalize_protocol_match(raw_proto: Optional[str]) -> str:
+    val = (raw_proto or "Any IPv4").strip()
+    mapping = {
+        "ip": "Any IPv4",
+        "ipv4": "Any IPv4",
+        "any": "Any IPv4",
+        "any ipv4": "Any IPv4",
+        "tcp": "TCP",
+        "udp": "UDP",
+        "icmp": "ICMP",
+    }
+    return mapping.get(val.lower(), val or "Any IPv4")
+
+
+def _validate_target_ip(target_ip: str) -> str:
+    cleaned = (target_ip or "").strip()
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="target_ip is required")
+    try:
+        ipaddress.ip_address(cleaned)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid IP address '{cleaned}': {exc}") from exc
+    return cleaned
+
+
+def _attach_live_rule_status(flow: dict, rules_by_ip: dict[str, dict]) -> dict:
+    enriched = dict(flow)
+    rule = rules_by_ip.get(flow.get("src_ip", ""))
+    if rule:
+        enriched["live_rule_status"] = rule["policy"]
+        enriched["live_rule"] = {
+            "id": rule["id"],
+            "policy": rule["policy"],
+            "rate_limit_kbps": rule["rate_limit_kbps"],
+            "protocol_match": rule["protocol_match"],
+            "priority": rule["priority"],
+            "is_protected": rule["is_protected"],
+            "reason": rule["reason"],
+            "installed_by": rule["installed_by"],
+        }
+    else:
+        enriched["live_rule_status"] = "NONE"
+        enriched["live_rule"] = None
+    return enriched
+
+
+def _flow_to_legacy_event(flow: dict) -> dict:
+    return {
+        "id": flow["id"],
+        "time": format_iso_hms(flow.get("timestamp", "")),
+        "timestamp": flow.get("timestamp", ""),
+        "src_ip": flow["src_ip"],
+        "dst_ip": flow["dst_ip"],
+        "protocol": flow.get("protocol", "TCP"),
+        "scenario_label": flow.get("scenario_label", "Live Flow"),
+        "flow_count": flow["flow_count"],
+        "pkt_rate": flow["pkt_rate"],
+        "byte_rate": flow["byte_rate"],
+        "mean_pkt_size": flow["mean_pkt_size"],
+        "unique_dst_ports": flow["unique_dst_ports"],
+        "syn_ratio": flow["syn_ratio"],
+        "active_model": flow["model_used"],
+        "rf_prediction": flow["prediction"],
+        "rf_confidence": flow["confidence"],
+        "iso_prediction": flow["iso_prediction"],
+        "model_votes": flow["model_votes"],
+        "xai_contributions": flow["xai_contributions"],
+        "drift_index": flow["drift_index"],
+        "threat_type": flow["threat_class"],
+        "explanation": flow["explanation"],
+        "action": flow["action"],
+        "inference_latency_ms": flow["inference_latency_ms"],
+    }
+
+
+def _rule_to_legacy_policy(rule: dict) -> dict:
+    return {
+        "id": rule["id"],
+        "target_ip": rule["target_ip"],
+        "rule_type": rule["policy"].lower(),
+        "policy": rule["policy"],
+        "rate_kbps": rule["rate_limit_kbps"] or 0,
+        "rate_limit_kbps": rule["rate_limit_kbps"],
+        "protocol_match": rule["protocol_match"],
+        "priority": rule["priority"],
+        "status": "active",
+        "reason": rule["reason"],
+        "is_protected": rule["is_protected"],
+        "created_by": rule["installed_by"],
+        "installed_by": rule["installed_by"],
+        "created_at": format_iso_datetime(rule.get("created_at", "")),
+    }
+
+
+def _sync_events_file(remove_id: Optional[int] = None, clear_all: bool = False, append_event: Optional[dict] = None) -> None:
+    try:
+        if clear_all:
+            history = []
+        else:
+            try:
+                with open(EVENTS_FILE, "r", encoding="utf-8") as f:
+                    history = json.load(f)
+                if not isinstance(history, list):
+                    history = []
+            except Exception:
+                history = []
+            if remove_id is not None:
+                history = [item for item in history if item.get("id") != remove_id]
+            if append_event is not None:
+                history.append(append_event)
+                history = history[-300:]
+
+        with open(EVENTS_FILE, "w", encoding="utf-8") as f:
+            json.dump(history, f, indent=2)
+    except OSError:
+        pass
+
+
+def _apply_firewall_rule_upsert(
+    target_ip: str,
+    raw_policy: Optional[str],
+    rate_limit_kbps: Optional[int],
+    raw_protocol: Optional[str],
+    priority: Optional[int],
+    reason: str,
+    actor: tuple[str, str],
+) -> dict:
+    ip_clean = _validate_target_ip(target_ip)
+    policy_val = (raw_policy or "").strip().upper()
+    if policy_val not in ("QUARANTINE", "RATE_LIMIT", "WHITELIST"):
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported firewall policy. Must be QUARANTINE, RATE_LIMIT, or WHITELIST.",
+        )
+
+    rate_val: Optional[int] = None
+    if policy_val == "RATE_LIMIT":
+        rate_val = int(rate_limit_kbps) if rate_limit_kbps is not None else 512
+        if rate_val <= 0:
+            raise HTTPException(status_code=400, detail="rate_limit_kbps must be positive for RATE_LIMIT rules")
+
+    proto_match = _normalize_protocol_match(raw_protocol)
+    resolved_priority = (
+        int(priority)
+        if priority is not None
+        else (200 if policy_val == "WHITELIST" else (100 if policy_val == "QUARANTINE" else 80))
+    )
+
+    try:
+        saved = db_store.upsert_firewall_rule(
+            target_ip=ip_clean,
+            policy=policy_val,
+            rate_limit_kbps=rate_val,
+            protocol_match=proto_match,
+            priority=resolved_priority,
+            reason=reason or "Manual SOC Policy",
+            installed_by=actor[0],
+            is_protected=False,
+        )
+    except ProtectedHostError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    db_store.insert_audit_log(
+        actor=actor[0],
+        role=actor[1],
+        action=f"FIREWALL_{policy_val}",
+        target=ip_clean,
+        details=f"Installed {policy_val} rule on {ip_clean} (proto={proto_match}, rate_kbps={rate_val}, priority={resolved_priority})",
+    )
+    return saved
+
+
+def _remove_firewall_rule(
+    target_ip: str,
+    actor: tuple[str, str],
+    policies: Optional[list[str]] = None,
+) -> int:
+    ip_clean = _validate_target_ip(target_ip)
+    try:
+        removed = db_store.delete_firewall_rule(ip_clean, policies=policies)
+    except ProtectedHostError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    db_store.insert_audit_log(
+        actor=actor[0],
+        role=actor[1],
+        action="UNBLOCK_HOST" if policies else "DELETE_FIREWALL_RULE",
+        target=ip_clean,
+        details=f"Removed {removed} firewall rule(s) for {ip_clean}",
+    )
+    return removed
 
 
 def get_control_plane_telemetry(active_flow_rules: int, recent_events: list) -> dict:
@@ -119,6 +374,7 @@ def get_control_plane_telemetry(active_flow_rules: int, recent_events: list) -> 
     ram_mb = 312.5
     try:
         import psutil
+
         cpu_pct = round(psutil.cpu_percent(interval=None) or 6.5, 1)
         ram_mb = round(psutil.Process(os.getpid()).memory_info().rss / (1024 * 1024), 1)
     except Exception:
@@ -136,6 +392,7 @@ def get_control_plane_telemetry(active_flow_rules: int, recent_events: list) -> 
                         ("ullAvailVirtual", ctypes.c_ulonglong),
                         ("sullAvailExtendedVirtual", ctypes.c_ulonglong),
                     ]
+
                 stat = MEMORYSTATUSEX()
                 stat.dwLength = ctypes.sizeof(stat)
                 ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat))
@@ -185,6 +442,18 @@ class PolicyActionRequest(BaseModel):
     reason: str = "Manual SOC Operator Action"
 
 
+class FirewallRuleRequest(BaseModel):
+    target_ip: str
+    policy: Optional[str] = None
+    rule_type: Optional[str] = None
+    rate_limit_kbps: Optional[int] = None
+    rate_kbps: Optional[int] = None
+    protocol_match: Optional[str] = None
+    protocol: Optional[str] = None
+    priority: Optional[int] = None
+    reason: str = "Manual SOC Policy"
+
+
 class UnblockRequest(BaseModel):
     target_ip: str
 
@@ -208,6 +477,8 @@ class FlowTelemetry(BaseModel):
     mean_pkt_size: float
     unique_dst_ports: int
     syn_ratio: float
+    protocol: str = "TCP"
+    scenario_label: str = "Live Flow"
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -216,7 +487,6 @@ def serve_root():
     if os.path.exists(index_path):
         return FileResponse(index_path)
     return HTMLResponse("<h2>AI-Powered SDN Threat Protection API v3.1 is Online.</h2>")
-
 
 
 @app.get("/favicon.ico", include_in_schema=False)
@@ -243,16 +513,86 @@ def serve_nest_banner():
     raise HTTPException(status_code=404, detail="Banner not found")
 
 
+@app.get("/styles.css", include_in_schema=False)
+def serve_styles_css():
+    path = os.path.join(WEB_DIR, "styles.css")
+    if os.path.exists(path):
+        return FileResponse(path, media_type="text/css")
+    raise HTTPException(status_code=404, detail="styles.css not found")
+
+
+@app.get("/app.js", include_in_schema=False)
+def serve_app_js():
+    path = os.path.join(WEB_DIR, "app.js")
+    if os.path.exists(path):
+        return FileResponse(path, media_type="application/javascript")
+    raise HTTPException(status_code=404, detail="app.js not found")
+
+
+if os.path.isdir(WEB_DIR):
+    app.mount("/static", StaticFiles(directory=WEB_DIR), name="web-static")
+
+
 @app.get("/health")
 def health_check():
     mode = "vercel" if IS_VERCEL else ("desktop_exe" if IS_FROZEN else "local")
+    runtime_context = build_runtime_context()
     return {
         "status": "online",
         "version": "3.1.0",
         "deployment": mode,
+        "storage_mode": runtime_context["storage_mode"],
+        "runtime_context": runtime_context,
         "active_model": RUNTIME_CONFIG["active_model"],
         "auto_mitigation_mode": RUNTIME_CONFIG["auto_mitigation_mode"],
         "available_models": AVAILABLE_MODELS,
+    }
+
+
+@app.get("/api/dashboard")
+def get_dashboard_overview():
+    summary = db_store.get_metrics_summary()
+    runtime_context = build_runtime_context(summary)
+    cp_telemetry = get_control_plane_telemetry(
+        summary["active_rules_count"],
+        summary["recent_byte_rates"],
+    )
+    stats_payload = {
+        "total_events": summary["total_flows"],
+        "quarantines": summary["quarantines"],
+        "rate_limits": summary["rate_limits"],
+        "active_model": RUNTIME_CONFIG["active_model"],
+        "auto_mitigation_mode": RUNTIME_CONFIG["auto_mitigation_mode"],
+        "avg_latency_ms": summary["avg_latency_ms"],
+        "blocked_ips": summary["blocked_ips"],
+        "rate_limited_ips": summary["rate_limited_ips"],
+        "protected_hosts": summary["protected_hosts"],
+        "control_plane": cp_telemetry,
+        "system_status": (
+            "THREAT CONTAINED"
+            if (summary["blocked_ips"] or summary["rate_limited_ips"])
+            else "NETWORK HEALTHY"
+        ),
+        "storage_mode": runtime_context["storage_mode"],
+        "runtime_context": runtime_context,
+    }
+
+    flows, total_flows = db_store.list_flows(limit=50, offset=0, newest_first=True)
+    rules = db_store.list_firewall_rules()
+    rules_by_ip = {r["target_ip"]: r for r in rules}
+    enriched_flows = [_attach_live_rule_status(f, rules_by_ip) for f in flows]
+    audits = db_store.list_audit_logs(limit=25)
+
+    return {
+        "storage_mode": runtime_context["storage_mode"],
+        "runtime_context": runtime_context,
+        "active_model": RUNTIME_CONFIG["active_model"],
+        "available_models": AVAILABLE_MODELS,
+        "stats": stats_payload,
+        "recent_flows": enriched_flows,
+        "total_flows": total_flows,
+        "firewall_rules": rules,
+        "recent_audit_logs": audits,
     }
 
 
@@ -263,7 +603,7 @@ def login(req: LoginRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=401, detail="Invalid username or password")
 
     token = create_access_token({"sub": user.username, "role": user.role})
-    log_audit(db, user.username, user.role, "USER_LOGIN", "Logged in to SOC portal")
+    log_audit(db, user.username, user.role, "USER_LOGIN", "Logged in to SOC portal", target=user.username)
     return {
         "access_token": token,
         "token_type": "bearer",
@@ -291,7 +631,7 @@ def register(req: RegisterRequest, db: Session = Depends(get_db)):
     )
     db.add(new_user)
     db.commit()
-    log_audit(db, new_user.username, new_user.role, "USER_REGISTER", f"Registered new {role} account")
+    log_audit(db, new_user.username, new_user.role, "USER_REGISTER", f"Registered new {role} account", target=new_user.username)
     token = create_access_token({"sub": new_user.username, "role": new_user.role})
     return {
         "access_token": token,
@@ -321,10 +661,10 @@ def get_models_and_metrics():
     metrics = []
     importances = {}
     if os.path.exists(METRICS_FILE):
-        with open(METRICS_FILE, "r") as f:
+        with open(METRICS_FILE, "r", encoding="utf-8") as f:
             metrics = json.load(f)
     if os.path.exists(IMPORTANCE_FILE):
-        with open(IMPORTANCE_FILE, "r") as f:
+        with open(IMPORTANCE_FILE, "r", encoding="utf-8") as f:
             importances = json.load(f)
     return {
         "active_model": RUNTIME_CONFIG["active_model"],
@@ -346,7 +686,7 @@ def select_active_model(
     RUNTIME_CONFIG["active_model"] = req.model_name
     if req.auto_mitigation_mode in ("adaptive", "strict_quarantine"):
         RUNTIME_CONFIG["auto_mitigation_mode"] = req.auto_mitigation_mode
-    log_audit(db, actor[0], actor[1], "SWITCH_MODEL", f"Active detector set to {req.model_name}")
+    log_audit(db, actor[0], actor[1], "SWITCH_MODEL", f"Active detector set to {req.model_name}", target=req.model_name)
     return {
         "status": "updated",
         "active_model": RUNTIME_CONFIG["active_model"],
@@ -356,40 +696,9 @@ def select_active_model(
 
 @app.get("/events")
 @app.get("/api/events")
-def get_events(limit: int = 150, db: Session = Depends(get_db)):
-    if os.path.exists(EVENTS_FILE):
-        try:
-            with open(EVENTS_FILE, "r") as f:
-                data = json.load(f)
-                if data:
-                    return data[-limit:]
-        except Exception:
-            pass
-
-    db_events = db.query(SecurityEvent).order_by(SecurityEvent.id.desc()).limit(limit).all()
-    return [
-        {
-            "id": e.id,
-            "time": e.time_str,
-            "src_ip": e.src_ip,
-            "dst_ip": e.dst_ip,
-            "flow_count": e.flow_count,
-            "pkt_rate": e.pkt_rate,
-            "byte_rate": e.byte_rate,
-            "mean_pkt_size": e.mean_pkt_size,
-            "unique_dst_ports": e.unique_dst_ports,
-            "syn_ratio": e.syn_ratio,
-            "active_model": e.active_model,
-            "rf_prediction": e.rf_prediction,
-            "rf_confidence": e.rf_confidence,
-            "iso_prediction": e.iso_prediction,
-            "threat_type": e.threat_type,
-            "explanation": e.explanation,
-            "action": e.action,
-            "inference_latency_ms": e.inference_latency_ms,
-        }
-        for e in reversed(db_events)
-    ]
+def get_events(limit: int = 150):
+    flows, _ = db_store.list_flows(limit=limit, offset=0, newest_first=False)
+    return [_flow_to_legacy_event(f) for f in flows]
 
 
 @app.delete("/api/events/clear")
@@ -397,134 +706,242 @@ def clear_events(
     actor: tuple[str, str] = Depends(verify_admin_rbac),
     db: Session = Depends(get_db),
 ):
-    db.query(SecurityEvent).delete()
-    db.query(PolicyRule).filter(PolicyRule.rule_type != "whitelist").delete()
-    db.commit()
-    with open(EVENTS_FILE, "w") as f:
-        json.dump([], f)
-    log_audit(db, actor[0], actor[1], "CLEAR_TELEMETRY", "Cleared live security event log and active blocks")
-    return {"status": "cleared"}
+    deleted_flows = db_store.clear_flows()
+    removed_rules = db_store.clear_non_protected_rules()
+    _sync_events_file(clear_all=True)
+    log_audit(
+        db,
+        actor[0],
+        actor[1],
+        "CLEAR_TELEMETRY",
+        f"Cleared {deleted_flows} flow record(s) and {removed_rules} dynamic firewall rule(s)",
+        target="flow_telemetry",
+    )
+    return {"status": "cleared", "deleted_flows": deleted_flows, "removed_rules": removed_rules}
+
+
+@app.get("/api/history/flows")
+def get_flow_history(
+    limit: int = 100,
+    offset: int = 0,
+    action: str = "",
+    search: str = "",
+):
+    flows, total = db_store.list_flows(
+        limit=limit,
+        offset=offset,
+        action=action,
+        search=search,
+        newest_first=True,
+    )
+    rules = db_store.list_firewall_rules()
+    rules_by_ip = {r["target_ip"]: r for r in rules}
+    enriched = [_attach_live_rule_status(f, rules_by_ip) for f in flows]
+    return {
+        "storage_mode": db_store.get_storage_mode(),
+        "total": total,
+        "limit": max(1, min(int(limit), 1000)),
+        "offset": max(0, int(offset)),
+        "flows": enriched,
+    }
+
+
+@app.delete("/api/history/flows/{flow_id}")
+def delete_single_flow(
+    flow_id: int,
+    actor: tuple[str, str] = Depends(require_admin_jwt),
+):
+    deleted = db_store.delete_flow(flow_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Flow telemetry record #{flow_id} not found")
+    _sync_events_file(remove_id=flow_id)
+    db_store.insert_audit_log(
+        actor=actor[0],
+        role=actor[1],
+        action="DELETE_FLOW",
+        target=f"flow:{flow_id}",
+        details=f"Permanently deleted flow telemetry record #{flow_id}",
+    )
+    return {
+        "status": "deleted",
+        "deleted_id": flow_id,
+        "storage_mode": db_store.get_storage_mode(),
+    }
+
+
+@app.delete("/api/history/flows")
+def clear_flow_history(
+    actor: tuple[str, str] = Depends(require_admin_jwt),
+):
+    deleted_count = db_store.clear_flows()
+    _sync_events_file(clear_all=True)
+    db_store.insert_audit_log(
+        actor=actor[0],
+        role=actor[1],
+        action="CLEAR_FLOW_HISTORY",
+        target="flow_telemetry",
+        details=f"Cleared all persistent flow telemetry history ({deleted_count} record(s))",
+    )
+    return {
+        "status": "cleared",
+        "deleted_count": deleted_count,
+        "storage_mode": db_store.get_storage_mode(),
+    }
 
 
 @app.get("/api/policies")
-def get_policies(db: Session = Depends(get_db)):
-    rules = db.query(PolicyRule).filter(PolicyRule.status == "active").order_by(PolicyRule.id.desc()).all()
-    return [
-        {
-            "id": r.id,
-            "target_ip": r.target_ip,
-            "rule_type": r.rule_type,
-            "rate_kbps": r.rate_kbps,
-            "priority": r.priority,
-            "status": r.status,
-            "reason": r.reason,
-            "created_by": r.created_by,
-            "created_at": r.created_at.strftime("%Y-%m-%d %H:%M:%S") if r.created_at else "",
-        }
-        for r in rules
-    ]
+def get_policies():
+    rules = db_store.list_firewall_rules()
+    return [_rule_to_legacy_policy(r) for r in rules]
 
 
 @app.post("/api/policies/enforce")
 def enforce_policy(
     req: PolicyActionRequest,
     actor: tuple[str, str] = Depends(verify_admin_rbac),
-    db: Session = Depends(get_db),
 ):
-    existing = (
-        db.query(PolicyRule)
-        .filter(
-            PolicyRule.target_ip == req.target_ip,
-            PolicyRule.rule_type == req.rule_type,
-            PolicyRule.status == "active",
-        )
-        .first()
+    saved = _apply_firewall_rule_upsert(
+        target_ip=req.target_ip,
+        raw_policy=req.rule_type,
+        rate_limit_kbps=req.rate_kbps,
+        raw_protocol=req.protocol,
+        priority=None,
+        reason=f"{req.reason} (proto={req.protocol}, rate={req.rate_kbps}kbps)",
+        actor=actor,
     )
-    if not existing:
-        rule = PolicyRule(
-            target_ip=req.target_ip,
-            rule_type=req.rule_type,
-            rate_kbps=req.rate_kbps if req.rule_type == "rate_limit" else 0,
-            priority=200 if req.rule_type == "whitelist" else (100 if req.rule_type == "quarantine" else 80),
-            status="active",
-            reason=f"{req.reason} (proto={req.protocol}, rate={req.rate_kbps}kbps)",
-            created_by=actor[0],
-        )
-        db.add(rule)
-        db.commit()
-    log_audit(db, actor[0], actor[1], f"POLICY_{req.rule_type.upper()}", f"Applied {req.rule_type} on {req.target_ip}")
-    return {"status": "enforced", "target_ip": req.target_ip, "rule_type": req.rule_type, "rate_kbps": req.rate_kbps}
+    return {
+        "status": "enforced",
+        "target_ip": saved["target_ip"],
+        "rule_type": saved["policy"].lower(),
+        "policy": saved["policy"],
+        "rate_kbps": saved["rate_limit_kbps"] or 0,
+        "rule": saved,
+        "storage_mode": db_store.get_storage_mode(),
+    }
 
 
 @app.post("/api/policies/unblock")
 def unblock_host(
     req: UnblockRequest,
     actor: tuple[str, str] = Depends(verify_admin_rbac),
-    db: Session = Depends(get_db),
 ):
-    rules = (
-        db.query(PolicyRule)
-        .filter(
-            PolicyRule.target_ip == req.target_ip,
-            PolicyRule.rule_type.in_(["quarantine", "rate_limit"]),
-            PolicyRule.status == "active",
-        )
-        .all()
+    removed = _remove_firewall_rule(
+        target_ip=req.target_ip,
+        actor=actor,
+        policies=["QUARANTINE", "RATE_LIMIT"],
     )
-    for r in rules:
-        r.status = "removed"
-    db.commit()
-    log_audit(db, actor[0], actor[1], "UNBLOCK_HOST", f"Removed quarantine/rate-limit on {req.target_ip}")
-    return {"status": "unblocked", "target_ip": req.target_ip}
+    return {
+        "status": "unblocked",
+        "target_ip": req.target_ip.strip(),
+        "removed_count": removed,
+        "storage_mode": db_store.get_storage_mode(),
+    }
+
+
+@app.post("/api/firewall/rule")
+def upsert_manual_firewall_rule(
+    req: FirewallRuleRequest,
+    actor: tuple[str, str] = Depends(require_admin_jwt),
+):
+    saved = _apply_firewall_rule_upsert(
+        target_ip=req.target_ip,
+        raw_policy=req.policy or req.rule_type,
+        rate_limit_kbps=req.rate_limit_kbps if req.rate_limit_kbps is not None else req.rate_kbps,
+        raw_protocol=req.protocol_match or req.protocol,
+        priority=req.priority,
+        reason=req.reason,
+        actor=actor,
+    )
+    return {
+        "status": "enforced",
+        "rule": saved,
+        "storage_mode": db_store.get_storage_mode(),
+    }
+
+
+@app.delete("/api/firewall/rule/{target_ip}")
+def delete_manual_firewall_rule(
+    target_ip: str,
+    actor: tuple[str, str] = Depends(require_admin_jwt),
+):
+    removed = _remove_firewall_rule(target_ip=target_ip, actor=actor, policies=None)
+    return {
+        "status": "unblocked",
+        "target_ip": target_ip.strip(),
+        "removed_count": removed,
+        "storage_mode": db_store.get_storage_mode(),
+    }
 
 
 @app.get("/api/audit")
-def get_audit_logs(limit: int = 50, db: Session = Depends(get_db)):
-    logs = db.query(AuditLog).order_by(AuditLog.id.desc()).limit(limit).all()
+def get_audit_logs(limit: int = 50):
+    logs = db_store.list_audit_logs(limit=limit)
     return [
         {
-            "id": l.id,
-            "timestamp": l.timestamp.strftime("%Y-%m-%d %H:%M:%S") if l.timestamp else "",
-            "username": l.username,
-            "role": l.role,
-            "action": l.action,
-            "details": l.details,
+            "id": item["id"],
+            "timestamp": format_iso_datetime(item["timestamp"]),
+            "username": item["username"],
+            "actor": item["actor"],
+            "role": item["role"],
+            "action": item["action"],
+            "target": item["target"],
+            "details": item["details"],
         }
-        for l in logs
+        for item in logs
     ]
 
 
+@app.get("/api/history/audit")
+def get_persistent_audit_history(limit: int = 100):
+    logs = db_store.list_audit_logs(limit=limit)
+    return {
+        "storage_mode": db_store.get_storage_mode(),
+        "total": len(logs),
+        "limit": max(1, min(int(limit), 1000)),
+        "logs": logs,
+    }
+
+
+@app.delete("/api/history/audit")
+def clear_persistent_audit_history(
+    actor: tuple[str, str] = Depends(require_admin_jwt),
+):
+    fresh_row = db_store.clear_audit_logs(actor=actor[0], role=actor[1])
+    return {
+        "status": "cleared",
+        "audit_recorded": True,
+        "latest_audit": fresh_row,
+        "storage_mode": db_store.get_storage_mode(),
+    }
+
+
 @app.get("/api/stats")
-def get_soc_stats(db: Session = Depends(get_db)):
-    total_events = db.query(SecurityEvent).count()
-    quarantines = db.query(SecurityEvent).filter(SecurityEvent.action == "quarantine").count()
-    rate_limits = db.query(SecurityEvent).filter(SecurityEvent.action == "rate_limit").count()
-
-    active_rules = db.query(PolicyRule).filter(PolicyRule.status == "active").all()
-    blocked_ips = list({r.target_ip for r in active_rules if r.rule_type == "quarantine"})
-    rate_limited_ips = list({r.target_ip for r in active_rules if r.rule_type == "rate_limit"})
-
-    recent = db.query(SecurityEvent).order_by(SecurityEvent.id.desc()).limit(30).all()
-    avg_lat = (
-        round(sum(e.inference_latency_ms for e in recent) / len(recent), 3)
-        if recent
-        else 0.111
+def get_soc_stats():
+    summary = db_store.get_metrics_summary()
+    runtime_context = build_runtime_context(summary)
+    cp_telemetry = get_control_plane_telemetry(
+        summary["active_rules_count"],
+        summary["recent_byte_rates"],
     )
 
-    recent_dicts = [{"byte_rate": e.byte_rate} for e in recent]
-    cp_telemetry = get_control_plane_telemetry(len(active_rules), recent_dicts)
-
     return {
-        "total_events": total_events,
-        "quarantines": quarantines,
-        "rate_limits": rate_limits,
+        "total_events": summary["total_flows"],
+        "quarantines": summary["quarantines"],
+        "rate_limits": summary["rate_limits"],
         "active_model": RUNTIME_CONFIG["active_model"],
         "auto_mitigation_mode": RUNTIME_CONFIG["auto_mitigation_mode"],
-        "avg_latency_ms": avg_lat,
-        "blocked_ips": blocked_ips,
-        "rate_limited_ips": rate_limited_ips,
+        "avg_latency_ms": summary["avg_latency_ms"],
+        "blocked_ips": summary["blocked_ips"],
+        "rate_limited_ips": summary["rate_limited_ips"],
+        "protected_hosts": summary["protected_hosts"],
         "control_plane": cp_telemetry,
-        "system_status": "THREAT CONTAINED" if (blocked_ips or rate_limited_ips) else "NETWORK HEALTHY",
+        "system_status": (
+            "THREAT CONTAINED"
+            if (summary["blocked_ips"] or summary["rate_limited_ips"])
+            else "NETWORK HEALTHY"
+        ),
+        "storage_mode": runtime_context["storage_mode"],
+        "runtime_context": runtime_context,
     }
 
 
@@ -550,102 +967,59 @@ def analyze_flow(telemetry: FlowTelemetry, db: Session = Depends(get_db)):
     explanation = ml_res["explanation"]
     inference_ms = ml_res["inference_latency_ms"]
 
-    whitelist = {
-        r.target_ip
-        for r in db.query(PolicyRule)
-        .filter(PolicyRule.rule_type == "whitelist", PolicyRule.status == "active")
-        .all()
-    }
+    active_rules = db_store.list_firewall_rules()
+    whitelist = {r["target_ip"] for r in active_rules if r["policy"] == "WHITELIST"}
+    quarantined = {r["target_ip"] for r in active_rules if r["policy"] == "QUARANTINE"}
 
     if pred == 1 and telemetry.src_ip not in whitelist:
         action = "quarantine"
-        rate_kbps = 0
-        existing_rule = (
-            db.query(PolicyRule)
-            .filter(
-                PolicyRule.target_ip == telemetry.src_ip,
-                PolicyRule.rule_type == action,
-                PolicyRule.status == "active",
-            )
-            .first()
-        )
-        if not existing_rule:
-            db.add(
-                PolicyRule(
+        if telemetry.src_ip not in quarantined:
+            try:
+                db_store.upsert_firewall_rule(
                     target_ip=telemetry.src_ip,
-                    rule_type=action,
-                    rate_kbps=rate_kbps,
+                    policy="QUARANTINE",
+                    rate_limit_kbps=None,
+                    protocol_match=_normalize_protocol_match(telemetry.protocol),
                     priority=100,
-                    status="active",
-                    reason=f"Auto-{action}: {threat_type} ({RUNTIME_CONFIG['active_model']})",
-                    created_by="ml_engine",
+                    reason=f"Auto-quarantine: {threat_type} ({RUNTIME_CONFIG['active_model']})",
+                    installed_by="ml_engine",
+                    is_protected=False,
                 )
-            )
+            except ProtectedHostError:
+                action = "allow"
     else:
         action = "allow"
 
-    now_str = time.strftime("%H:%M:%S", time.localtime())
-
-    db_event = SecurityEvent(
-        timestamp=telemetry.timestamp or time.time(),
-        time_str=now_str,
-        src_ip=telemetry.src_ip,
-        dst_ip=telemetry.dst_ip,
-        flow_count=telemetry.flow_count,
-        pkt_rate=telemetry.pkt_rate,
-        byte_rate=telemetry.byte_rate,
-        mean_pkt_size=telemetry.mean_pkt_size,
-        unique_dst_ports=telemetry.unique_dst_ports,
-        syn_ratio=telemetry.syn_ratio,
-        active_model=RUNTIME_CONFIG["active_model"],
-        rf_prediction=pred,
-        rf_confidence=conf,
-        iso_prediction=votes["Isolation Forest"],
-        threat_type=threat_type,
-        explanation=explanation,
-        action=action,
-        inference_latency_ms=inference_ms,
-    )
-    db.add(db_event)
-    db.commit()
-
-    event_dict = {
-        "id": db_event.id,
-        "time": now_str,
+    saved_flow = db_store.insert_flow({
+        "timestamp": telemetry.timestamp,
         "src_ip": telemetry.src_ip,
         "dst_ip": telemetry.dst_ip,
-        "flow_count": telemetry.flow_count,
+        "protocol": telemetry.protocol,
+        "scenario_label": telemetry.scenario_label,
+        "threat_class": threat_type,
+        "action": action,
+        "confidence": conf,
+        "model_used": RUNTIME_CONFIG["active_model"],
         "pkt_rate": telemetry.pkt_rate,
         "byte_rate": telemetry.byte_rate,
+        "flow_count": telemetry.flow_count,
         "mean_pkt_size": telemetry.mean_pkt_size,
         "unique_dst_ports": telemetry.unique_dst_ports,
         "syn_ratio": telemetry.syn_ratio,
-        "active_model": RUNTIME_CONFIG["active_model"],
-        "rf_prediction": pred,
-        "rf_confidence": conf,
-        "iso_prediction": votes["Isolation Forest"],
-        "model_votes": votes,
         "xai_contributions": xai_contributions,
         "drift_index": drift_index,
-        "threat_type": threat_type,
         "explanation": explanation,
-        "action": action,
         "inference_latency_ms": inference_ms,
-    }
+        "prediction": pred,
+        "iso_prediction": votes["Isolation Forest"],
+        "model_votes": votes,
+    })
 
-    try:
-        with open(EVENTS_FILE, "r") as f:
-            history = json.load(f)
-    except Exception:
-        history = []
-
-    history.append(event_dict)
-    history = history[-300:]
-    with open(EVENTS_FILE, "w") as f:
-        json.dump(history, f, indent=2)
+    _sync_events_file(append_event=_flow_to_legacy_event(saved_flow))
 
     return {
         "status": "processed",
+        "id": saved_flow["id"],
         "src_ip": telemetry.src_ip,
         "active_model": RUNTIME_CONFIG["active_model"],
         "prediction": pred,
@@ -657,6 +1031,7 @@ def analyze_flow(telemetry: FlowTelemetry, db: Session = Depends(get_db)):
         "explanation": explanation,
         "action": action,
         "inference_latency_ms": inference_ms,
+        "storage_mode": db_store.get_storage_mode(),
     }
 
 
@@ -668,9 +1043,17 @@ def analyze_sample_pcaps(db: Session = Depends(get_db)):
         with open(path, "rb") as f:
             flows = parse_pcap_bytes(f.read())
         for fl in flows:
+            fl["scenario_label"] = f"PCAP: {label}"
             res = analyze_flow(FlowTelemetry(**fl), db)
             results.append({"pcap_name": os.path.basename(path), "scenario": label, "analysis": res})
-    log_audit(db, "admin", "admin", "PCAP_BATCH_INGEST", f"Parsed {len(results)} flow windows from {len(sample_files)} binary .pcap files")
+    log_audit(
+        db,
+        "admin",
+        "admin",
+        "PCAP_BATCH_INGEST",
+        f"Parsed {len(results)} flow windows from {len(sample_files)} binary .pcap files",
+        target="pcap_samples",
+    )
     return {"status": "completed", "files_processed": len(sample_files), "flows_evaluated": len(results), "results": results}
 
 
@@ -682,8 +1065,18 @@ def upload_and_analyze_pcap(req: PcapUploadRequest, db: Session = Depends(get_db
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"PCAP parse error: {e}")
 
-    analyzed = [analyze_flow(FlowTelemetry(**fl), db) for fl in flows]
-    log_audit(db, "admin", "admin", "PCAP_UPLOAD_INGEST", f"Uploaded {req.filename} ({len(analyzed)} flows extracted)")
+    analyzed = []
+    for fl in flows:
+        fl["scenario_label"] = f"PCAP: {req.filename}"
+        analyzed.append(analyze_flow(FlowTelemetry(**fl), db))
+    log_audit(
+        db,
+        "admin",
+        "admin",
+        "PCAP_UPLOAD_INGEST",
+        f"Uploaded {req.filename} ({len(analyzed)} flows extracted)",
+        target=req.filename,
+    )
     return {"status": "processed", "filename": req.filename, "flows_extracted": len(analyzed), "results": analyzed}
 
 
@@ -692,35 +1085,43 @@ def simulate_traffic(req: SimulationRequest, db: Session = Depends(get_db)):
     scenarios = {
         "benign": FlowTelemetry(
             src_ip="10.0.0.2", dst_ip="10.0.0.1", flow_count=2, pkt_rate=6.0,
-            byte_rate=588.0, mean_pkt_size=98.0, unique_dst_ports=1, syn_ratio=0.10
+            byte_rate=588.0, mean_pkt_size=98.0, unique_dst_ports=1, syn_ratio=0.10,
+            protocol="TCP", scenario_label="Sim: benign",
         ),
         "mint_benign": FlowTelemetry(
             src_ip="10.10.10.3", dst_ip="10.10.10.1", flow_count=3, pkt_rate=11.5,
-            byte_rate=1127.0, mean_pkt_size=98.0, unique_dst_ports=2, syn_ratio=0.10
+            byte_rate=1127.0, mean_pkt_size=98.0, unique_dst_ports=2, syn_ratio=0.10,
+            protocol="TCP", scenario_label="Sim: mint_benign",
         ),
         "high_vol": FlowTelemetry(
             src_ip="10.0.0.2", dst_ip="10.0.0.4", flow_count=4, pkt_rate=420.0,
-            byte_rate=609000.0, mean_pkt_size=1450.0, unique_dst_ports=2, syn_ratio=0.04
+            byte_rate=609000.0, mean_pkt_size=1450.0, unique_dst_ports=2, syn_ratio=0.04,
+            protocol="TCP", scenario_label="Sim: high_vol",
         ),
         "port_scan": FlowTelemetry(
             src_ip="10.0.0.3", dst_ip="10.0.0.1", flow_count=48, pkt_rate=62.0,
-            byte_rate=3596.0, mean_pkt_size=58.0, unique_dst_ports=42, syn_ratio=0.95
+            byte_rate=3596.0, mean_pkt_size=58.0, unique_dst_ports=42, syn_ratio=0.95,
+            protocol="TCP", scenario_label="Sim: port_scan",
         ),
         "stealth_scan": FlowTelemetry(
             src_ip="10.0.0.3", dst_ip="10.0.0.1", flow_count=18, pkt_rate=14.5,
-            byte_rate=870.0, mean_pkt_size=60.0, unique_dst_ports=24, syn_ratio=0.82
+            byte_rate=870.0, mean_pkt_size=60.0, unique_dst_ports=24, syn_ratio=0.82,
+            protocol="TCP", scenario_label="Sim: stealth_scan",
         ),
         "syn_flood": FlowTelemetry(
             src_ip="10.0.0.3", dst_ip="10.0.0.1", flow_count=42, pkt_rate=310.0,
-            byte_rate=13950.0, mean_pkt_size=45.0, unique_dst_ports=1, syn_ratio=0.98
+            byte_rate=13950.0, mean_pkt_size=45.0, unique_dst_ports=1, syn_ratio=0.98,
+            protocol="TCP", scenario_label="Sim: syn_flood",
         ),
         "udp_flood": FlowTelemetry(
             src_ip="10.0.0.3", dst_ip="10.0.0.4", flow_count=35, pkt_rate=460.0,
-            byte_rate=598000.0, mean_pkt_size=1300.0, unique_dst_ports=1, syn_ratio=0.02
+            byte_rate=598000.0, mean_pkt_size=1300.0, unique_dst_ports=1, syn_ratio=0.02,
+            protocol="UDP", scenario_label="Sim: udp_flood",
         ),
         "kali_attack": FlowTelemetry(
             src_ip="10.10.10.2", dst_ip="10.10.10.1", flow_count=60, pkt_rate=340.0,
-            byte_rate=15300.0, mean_pkt_size=45.0, unique_dst_ports=38, syn_ratio=0.96
+            byte_rate=15300.0, mean_pkt_size=45.0, unique_dst_ports=38, syn_ratio=0.96,
+            protocol="TCP", scenario_label="Sim: kali_attack",
         ),
     }
     flow = scenarios.get(req.scenario, scenarios["benign"])
@@ -739,13 +1140,13 @@ def get_robustness_report():
     local_path = os.path.join(MODEL_DIR, "robustness_report.json")
 
     if IS_VERCEL and os.path.exists(tmp_path):
-        with open(tmp_path, "r") as f:
+        with open(tmp_path, "r", encoding="utf-8") as f:
             return json.load(f)
     if IS_FROZEN and os.path.exists(frozen_path):
-        with open(frozen_path, "r") as f:
+        with open(frozen_path, "r", encoding="utf-8") as f:
             return json.load(f)
     if os.path.exists(local_path):
-        with open(local_path, "r") as f:
+        with open(local_path, "r", encoding="utf-8") as f:
             return json.load(f)
     return run_robustness_suite()
 
@@ -753,7 +1154,14 @@ def get_robustness_report():
 @app.post("/api/robustness/run")
 def trigger_robustness_suite(db: Session = Depends(get_db)):
     report = run_robustness_suite()
-    log_audit(db, "admin", "admin", "RUN_ROBUSTNESS_SUITE", f"Pass rate: {report['pass_rate_pct']}% ({report['max_throughput_flows_per_sec']} flows/s)")
+    log_audit(
+        db,
+        "admin",
+        "admin",
+        "RUN_ROBUSTNESS_SUITE",
+        f"Pass rate: {report['pass_rate_pct']}% ({report['max_throughput_flows_per_sec']} flows/s)",
+        target="robustness_suite",
+    )
     return report
 
 

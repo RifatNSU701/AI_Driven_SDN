@@ -4,13 +4,13 @@
 
 # NEST — AI-Driven SDN Security Ecosystem
 
-### Automated Threat Detection, Explainable AI Forensics & OpenFlow 1.3 Enforcement Suite (`v3.1.0`)
+### Automated Threat Detection, Explainable AI Forensics & OpenFlow 1.3 Enforcement Suite (`v4.0.0`)
 
 [![Live Web App](https://img.shields.io/badge/LIVE_WEB_APP-AI--DRIVEN--SDN.VERCEL.APP-0EA5E9?style=for-the-badge&logo=vercel&logoColor=white)](https://ai-driven-sdn.vercel.app/)
-[![Download Windows EXE](https://img.shields.io/badge/DOWNLOAD_WINDOWS-V3.1.0_(.EXE)-2563EB?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/RifatNSU701/AI_Driven_SDN/releases/download/v3.1.0/NEST_CyberSOC.exe)
-[![Download Android APK](https://img.shields.io/badge/DOWNLOAD_APK-V3.1.0_(ANDROID)-10B981?style=for-the-badge&logo=android&logoColor=white)](https://github.com/RifatNSU701/AI_Driven_SDN/releases/download/v3.1.0/NEST_v3.1_Android.apk)
+[![Download Windows EXE](https://img.shields.io/badge/DOWNLOAD_WINDOWS-V4.0.0_(.EXE)-2563EB?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/RifatNSU701/AI_Driven_SDN/releases/download/v4.0.0/NEST_CyberSOC.exe)
+[![Download Android APK](https://img.shields.io/badge/DOWNLOAD_APK-V4.0.0_(ANDROID)-10B981?style=for-the-badge&logo=android&logoColor=white)](https://github.com/RifatNSU701/AI_Driven_SDN/releases/download/v4.0.0/NEST_v4.0_Android.apk)
 
-[![GitHub Release](https://img.shields.io/badge/GITHUB_RELEASE-V3.1.0_LATEST-111827?style=for-the-badge&logo=github&logoColor=white)](https://github.com/RifatNSU701/AI_Driven_SDN/releases/latest)
+[![GitHub Release](https://img.shields.io/badge/GITHUB_RELEASE-V4.0.0_LATEST-111827?style=for-the-badge&logo=github&logoColor=white)](https://github.com/RifatNSU701/AI_Driven_SDN/releases/latest)
 [![License](https://img.shields.io/badge/LICENSE-ALL_RIGHTS_RESERVED-DC2626?style=for-the-badge)](#8-license--proprietary-rights)
 
 [![Backend](https://img.shields.io/badge/Backend-FastAPI_%2B_Scikit--Learn-3776AB?style=flat-square&logo=python&logoColor=white)](#6-system-architecture-protocols--tech-stack)
@@ -27,17 +27,17 @@
 
 | Deliverable | Format | Direct Access Link | Description |
 | :--- | :--- | :--- | :--- |
-| **1. Live Web Application** | Web (Desktop & Mobile Browsers) | [**Launch NEST Web Dashboard**](https://ai-driven-sdn.vercel.app/) | Instant zero-install browser portal hosted on Vercel with live 6-class attack simulation, `.pcap` ingestion, XAI attribution charts, and JWT RBAC. |
-| **2. Windows Desktop App (`v3.1.0`)** | Windows 10/11 (`.exe` & `.zip`) | [**Download `NEST_CyberSOC.exe`**](https://github.com/RifatNSU701/AI_Driven_SDN/releases/download/v3.1.0/NEST_CyberSOC.exe) (109.2 MB)<br>[**Download `NEST_CyberSOC_Windows_x64.zip`**](https://github.com/RifatNSU701/AI_Driven_SDN/releases/download/v3.1.0/NEST_CyberSOC_Windows_x64.zip) (108.7 MB) | Standalone native-window desktop suite with embedded FastAPI ML engine, persistent local SQLite database (`~/.ai_sdn_cybersoc`), and zero external setup. |
-| **3. Android Mobile App (`v3.1.0`)** | Android OS (`.apk` Installer) | [**Download `NEST_v3.1_Android.apk`**](https://github.com/RifatNSU701/AI_Driven_SDN/releases/download/v3.1.0/NEST_v3.1_Android.apk) (50.0 MB)<br>[**View v3.1.0 Release Notes**](https://github.com/RifatNSU701/AI_Driven_SDN/releases/latest) | Official Flutter mobile SOC app featuring custom NEST adaptive icon, live Vercel cloud sync, one-tap Local USB PC mode, `.pcap` ingestion, and strict JWT RBAC. |
-| **4. SDN Research Testbed & Source** | Python / OpenFlow 1.3 / Mininet | [**Browse Repository Source**](https://github.com/RifatNSU701/AI_Driven_SDN) | Reproducible closed-loop SDN lab integrating Mininet 2.3.0, Open vSwitch 2.17.12, Ryu 4.34, 5 ML models, Prometheus metrics, and automated 10-subsystem tests. |
+| **1. Live Web Application** | Web (Desktop & Mobile Browsers) | [**Launch NEST Web Dashboard**](https://ai-driven-sdn.vercel.app/) | Instant zero-install Enterprise NOC portal hosted on Vercel with persistent Supabase Cloud storage, Light/Dark themes, orthogonal topology schematic, `.pcap` ingestion, and JWT RBAC. |
+| **2. Windows Desktop App (`v4.0.0`)** | Windows 10/11 (`.exe` & `.zip`) | [**Download `NEST_CyberSOC.exe`**](https://github.com/RifatNSU701/AI_Driven_SDN/releases/download/v4.0.0/NEST_CyberSOC.exe)<br>[**Download `NEST_CyberSOC_Windows_x64.zip`**](https://github.com/RifatNSU701/AI_Driven_SDN/releases/download/v4.0.0/NEST_CyberSOC_Windows_x64.zip) | Standalone Light NOC desktop suite with embedded FastAPI ML engine, auto-loaded `.env` Supabase Cloud sync, and automatic local SQLite fallback (`~/.ai_sdn_cybersoc/sdn_soc.db`). |
+| **3. Android Mobile App (`v4.0.0`)** | Android OS (`.apk` Installer) | [**Download `NEST_v4.0_Android.apk`**](https://github.com/RifatNSU701/AI_Driven_SDN/releases/download/v4.0.0/NEST_v4.0_Android.apk)<br>[**View v4.0.0 Release Notes**](https://github.com/RifatNSU701/AI_Driven_SDN/releases/latest) | Material 3 Light/Dark mobile NOC app featuring Supabase-backed persistent flow history, manual firewall controls, XAI attribution sheets, and one-tap Local USB PC mode. |
+| **4. SDN Research Testbed & Source** | Python / OpenFlow 1.3 / Mininet | [**Browse Repository Source**](https://github.com/RifatNSU701/AI_Driven_SDN) | Reproducible closed-loop SDN lab integrating Mininet 2.3.0, Open vSwitch 2.17.12, Ryu 4.34, 5 ML models, Prometheus metrics, and automated 13-subsystem verification tests. |
 
 ---
 
 ## Table of Contents
 
 1. [Overview & Problem Statement](#1-overview--problem-statement)
-2. [Key Features (`v3.1.0`)](#2-key-features-v310)
+2. [Key Features (`v4.0.0`)](#2-key-features-v400)
 3. [Visual Identity & Interface Showcase](#3-visual-identity--interface-showcase)
 4. [Complete User Manual (Step-by-Step Guide)](#4-complete-user-manual-step-by-step-guide)
 5. [Access & Installation Guide](#5-access--installation-guide)
@@ -72,16 +72,16 @@ Traditional network guards use **fixed, written checklists** (called *static fir
 
 ---
 
-## 2. Key Features (`v3.1.0`)
+## 2. Key Features (`v4.0.0`)
 
+* **Dual-Mode Persistence (Supabase PostgreSQL + Local SQLite Fallback):** Persists all flow telemetry (`flow_telemetry`), firewall rules (`firewall_rules`), and audit logs (`audit_logs`) to Supabase PostgreSQL via HTTPS PostgREST (`httpx` supporting both `sb_secret_*` and `eyJ*` keys) when `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are configured, with automatic offline fallback to `~/.ai_sdn_cybersoc/sdn_soc.db`.
+* **Full Manual History & Firewall Control APIs:** Paginated flow history (`GET /api/history/flows`) with live rule status enrichment, single-row and bulk flow deletion (`DELETE /api/history/flows/{id}`), manual `QUARANTINE` / `RATE_LIMIT` / `WHITELIST` rule upserts (`POST /api/firewall/rule`), unblock overrides (`DELETE /api/firewall/rule/{target_ip}`), and `400` protection locks on core infrastructure hosts (`10.10.10.1`, `10.0.0.1`, `10.0.0.4`).
+* **Humanized Light/Dark Enterprise NOC UI:** Commercial networking console aesthetic (Ubiquiti UniFi / Cloudflare / Tailscale style) with a Light-first default (`#F6F8FA` / `#FFFFFF` / `#1D4ED8` cobalt), matte slate Dark mode toggle, dismissible Quick Orientation guide, orthogonal L2/L3 SVG topology schematic with interactive Host Drawer, and Material 3 Android app.
 * **5-Model AI Ensemble & Live Model Switching:** Switch in real time between *Ensemble Voting (All 5 Models)*, *Random Forest*, *Gradient Boosting*, *Deep Neural Network (MLP)*, *Isolation Forest*, and *Baseline Threshold*.
 * **Closed-Loop OpenFlow 1.3 Containment:** Automatically installs `priority=100, actions=drop` quarantine rules on malicious source IPs, supports bandwidth **Rate-Limiting** (`kbps`), protects critical servers via **Whitelisting** (`priority=200`), and lets Admins unblock hosts in one click.
-* **Mathematical Per-Flow Explainable AI (XAI):** Breaks down every evaluated flow into percentage attributions across all 6 behavioral features, calculates a live **Drift Z-Score**, and displays consensus votes from all 5 AI detectors.
-* **One-Click 6-Class Traffic & Attack Simulator:** Safely test 8 realistic network scenarios (`Normal h2`, `Linux Mint VM`, `High-Volume iperf3 Burst`, `Low-and-Slow Stealth Scan`, `Nmap Port Scan`, `TCP SYN Flood`, `UDP Flood`, and `Multi-Vector Kali Attack`) inside a sandboxed environment.
-* **Real Binary `.pcap` Packet Ingestion:** Parse 4 bundled real binary `.pcap` capture files in one click or upload custom `.pcap` packet captures directly through the API/UI.
-* **9-Scenario Robustness & Evasion Benchmark Suite:** Built-in automated exam validating false-positive stress tests, unseen stealth reconnaissance, and adversarial padded-packet floods at **608,420 flows/sec**.
-* **Enterprise JWT Role-Based Access Control (RBAC):** Cryptographically signed JWT authentication strictly separating **Admin** (full control) from **Analyst** (monitoring & read/simulate only; destructive firewall/log endpoints return HTTP `403 Forbidden`).
-* **Full Observability & Audit Trail:** Includes a persistent operator Audit Trail, live Control-Plane telemetry (CPU, RAM, OVS active flows, throughput), a **Prometheus** `/metrics/prometheus` scrape endpoint, and downloadable **Executive Markdown Security Reports** (`/api/reports/executive`).
+* **Mathematical Per-Flow Explainable AI (XAI):** Breaks down every evaluated flow into percentage attributions across all 6 behavioral features with plain-English tooltips, calculates a live **Drift Z-Score**, and displays consensus votes from all 5 AI detectors.
+* **One-Click 6-Class Traffic & Attack Simulator + Real Binary `.pcap` Ingestion:** Safely test 8 network scenarios or evaluate bundled and custom binary `.pcap` packet captures inside a sandboxed environment.
+* **Enterprise JWT Role-Based Access Control (RBAC) & Full Observability:** Strict Bearer JWT enforcement separating **Admin** from **Analyst** (`403 Forbidden` on mutations/deletes), persistent Audit Trail (`/api/history/audit`), **Prometheus** `/metrics/prometheus`, **9-Scenario Robustness Suite**, and downloadable **Executive Markdown Reports**.
 
 ---
 
@@ -91,14 +91,15 @@ Traditional network guards use **fixed, written checklists** (called *static fir
   <img src="./assets/nest_logo_banner.png" alt="NEST — AI-Driven SDN Security Banner" width="760" />
 </div>
 
-NEST delivers one cohesive dark-mode Cyber-SOC interface (`#050811` midnight navy, `#22D3EE` cyan telemetry, `#34D399` healthy emerald, `#F43F5E` quarantine alert) across **Web**, **Windows Desktop**, and **Android**:
+NEST delivers a unified **Light-first Enterprise NOC** interface (`#F6F8FA` canvas, `#FFFFFF` elevated panels, `#1D4ED8` cobalt accent, and optional matte slate `#0B1120` Dark mode) across **Web**, **Windows Desktop**, and **Android**:
 
 | Workspace View | Available On | What You See & Control |
 | :--- | :--- | :--- |
-| **Command Center** | Web, Windows `.exe`, Android `.apk` | Live health banner (`NETWORK HEALTHY` vs. `THREAT CONTAINED`), KPI counters (Telemetry Windows, Quarantines, ML Latency, Enforced Hosts), interactive topology view, AI engine selector, 8 traffic/attack buttons, `.pcap` ingestion trigger, one-tap Unblock chips, and live event stream. |
-| **XAI Forensics Lab** | Web, Windows `.exe`, Android `.apk` | Tap or click any traffic event to inspect its exact 6-feature mathematical attribution bars (`%`), Drift Z-Score, plain-English forensic explanation, 5-detector consensus badges (`ANOMALY` vs. `NORMAL`), and the 5-algorithm benchmark table. |
-| **OpenFlow 1.3 Firewall** | Web, Windows `.exe`, Android `.apk` | Manual rule builder to **Quarantine**, **Rate-Limit (kbps)**, or **Whitelist** any IP address, plus a live table of active OpenFlow rules with one-click Admin unblock controls. |
-| **Robustness & Audit Trail** | Web, Windows `.exe`, Android `.apk` | Live 9-scenario Evasion & False-Positive verification scorecard (`Re-Run Suite` button) paired with a timestamped RBAC Audit Log recording every login, model change, rule enforcement, and `.pcap` analysis. |
+| **Overview & Topology** | Web, Windows `.exe`, Android `.apk` | Dismissible Quick Orientation guide, runtime/storage sync pills (`Supabase Cloud` vs `Local SQLite`, `Simulation Sandbox` vs `Live OpenFlow`), KPI counters, interactive orthogonal L2/L3 topology schematic & host control drawer, 8-scenario Traffic Test Bench, `.pcap` ingestion, and live telemetry chart. |
+| **Traffic History** | Web, Windows `.exe`, Android `.apk` | Paginated persistent flow history (`GET /api/history/flows`) with search, action filter pills, live host policy badges, inline `Quarantine` / `Limit` / `Unblock` / `Delete` actions, CSV/Executive Report export, and Admin `Clear All History`. |
+| **Access Rules (Firewall)** | Web, Windows `.exe`, Android `.apk` | Manual Rule Builder (`Quarantine`, `Rate-Limit`, `Whitelist`), Active Custom Rules table with one-tap unblock controls, and a locked Protected System Infrastructure table (`10.10.10.1`, `10.0.0.1`, `10.0.0.4`). |
+| **AI Detection & XAI** | Web, Windows `.exe`, Android `.apk` | Inspect any flow's 6-feature attribution bars with plain-English explanations, Drift Z-Score, 5-detector consensus voting matrix, and the 5-algorithm benchmark table. |
+| **Audit Log & Benchmarks** | Web, Windows `.exe`, Android `.apk` | Persistent timestamped RBAC Audit Trail (`/api/history/audit` with Admin clear), Prometheus scrape link, and 9-scenario Adversarial Evasion & False-Positive verification scorecard. |
 
 ---
 
@@ -142,7 +143,7 @@ Follow these 5 simple steps on the **[Live Website](https://ai-driven-sdn.vercel
 
 #### Step 1 — Confirm Everything Is Green & Healthy
 * Open NEST.
-* Check the top status badge: it says **`NETWORK HEALTHY`** in green (on Android, also verify the small circle next to **`NEST v3.1`** turns **green** within 3 seconds).
+* Check the top status pills: it shows **`Network Healthy`** in green along with your active runtime mode (**`Simulation Sandbox`**) and storage sync status (**`Supabase Cloud Synced`** or **`Local SQLite`**).
 
 #### Step 2 — Send Friendly Normal Traffic
 1. In the **Command** section, find the **6-Class SDN Traffic & Attack Generator**.
@@ -207,7 +208,7 @@ Want your Android phone to control your **Windows `NEST_CyberSOC.exe` Desktop Ap
 | **`NEST_CyberSOC.exe` takes ~8–10 seconds to appear on first launch** | The single-file bundle unpacks its built-in Python + Scikit-learn AI runtime on startup. Wait 10 seconds and the standalone NEST window opens automatically. |
 | **Android top status dot stays orange** | Check that Wi-Fi or mobile data is on, tap the **Account icon** (top-right), tap **`Vercel Cloud`**, and tap **`Authenticate & Sync`**. |
 | **Red banner says `RBAC 403 Forbidden`** | You are logged in as **Analyst**. Open the **Account icon**, sign in as **Admin** (`admin` / `Admin@SDN2026`), and retry. |
-| **Web dashboard logs reset after sitting idle** | Vercel's serverless cloud uses temporary `/tmp/sdn_soc.db` storage that resets on cold start. For permanent local database storage (`C:\Users\<You>\.ai_sdn_cybersoc\sdn_soc.db`), use **Windows `NEST_CyberSOC.exe`**. |
+| **Web dashboard logs reset when running without Supabase** | If `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are unset, Vercel uses temporary `/tmp/sdn_soc.db` storage. Configure Supabase env vars in Vercel (or place `.env` beside `NEST_CyberSOC.exe` / in `~/.ai_sdn_cybersoc/.env`) for permanent PostgreSQL persistence, or run locally for `~/.ai_sdn_cybersoc/sdn_soc.db`. |
 
 ---
 
@@ -218,15 +219,15 @@ Want your Android phone to control your **Windows `NEST_CyberSOC.exe` Desktop Ap
 2. Start testing immediately—no downloads or configuration needed.
 
 ### Option 2: Windows 10 / 11 Standalone Desktop Software (`.exe`)
-1. Download **[`NEST_CyberSOC.exe`](https://github.com/RifatNSU701/AI_Driven_SDN/releases/download/v3.1.0/NEST_CyberSOC.exe)** (or download and extract **[`NEST_CyberSOC_Windows_x64.zip`](https://github.com/RifatNSU701/AI_Driven_SDN/releases/download/v3.1.0/NEST_CyberSOC_Windows_x64.zip)**).
-2. Double-click **`NEST_CyberSOC.exe`** (if SmartScreen appears, click **More info → Run anyway**).
-3. Wait ~8–10 seconds for the built-in FastAPI AI server (`http://127.0.0.1:8000`) to initialize. NEST opens in its own frameless dark desktop app window.
-4. Closing the window (`X`) cleanly terminates the background server. All SQLite logs, policies, `.pcap` captures, and robustness reports persist automatically in `%USERPROFILE%\.ai_sdn_cybersoc\`.
+1. Download **[`NEST_CyberSOC.exe`](https://github.com/RifatNSU701/AI_Driven_SDN/releases/download/v4.0.0/NEST_CyberSOC.exe)** (or download and extract **[`NEST_CyberSOC_Windows_x64.zip`](https://github.com/RifatNSU701/AI_Driven_SDN/releases/download/v4.0.0/NEST_CyberSOC_Windows_x64.zip)**).
+2. Optional Cloud Sync: Place a `.env` file containing `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` alongside `NEST_CyberSOC.exe` (or in `%USERPROFILE%\.ai_sdn_cybersoc\.env`). Without `.env` or internet access, the app automatically falls back to persistent local SQLite (`%USERPROFILE%\.ai_sdn_cybersoc\sdn_soc.db`).
+3. Double-click **`NEST_CyberSOC.exe`** (if SmartScreen appears, click **More info → Run anyway**).
+4. Wait ~8–10 seconds for the built-in FastAPI AI server (`http://127.0.0.1:8000`) to pass `/health`. NEST opens in a Light Enterprise NOC desktop window (`#F6F8FA`). Closing the window (`X`) cleanly terminates the background server.
 
 ### Option 3: Android Mobile App (`.apk`)
-1. Download **[`NEST_v3.1_Android.apk`](https://github.com/RifatNSU701/AI_Driven_SDN/releases/download/v3.1.0/NEST_v3.1_Android.apk)** directly on your Android phone (Android 5.0 / API 21+).
-2. Open **Files → Downloads**, tap **`NEST_v3.1_Android.apk`**, allow *Install unknown apps* if prompted, and tap **Install**.
-3. Launch **NEST** from your home screen (or install via USB ADB from a PC with `adb install -r NEST_v3.1_Android.apk`).
+1. Download **[`NEST_v4.0_Android.apk`](https://github.com/RifatNSU701/AI_Driven_SDN/releases/download/v4.0.0/NEST_v4.0_Android.apk)** directly on your Android phone (Android 5.0 / API 21+).
+2. Open **Files → Downloads**, tap **`NEST_v4.0_Android.apk`**, allow *Install unknown apps* if prompted, and tap **Install**.
+3. Launch **NEST** from your home screen (or install via USB ADB from a PC with `adb install -r NEST_v4.0_Android.apk`).
 
 ### Option 4: Run Locally From Source (For Developers & Researchers)
 
@@ -245,7 +246,7 @@ python -m venv venv
 # 3. Install dependencies
 pip install -r requirements.txt
 
-# 4. Run the 10-subsystem automated verification suite
+# 4. Run the 13-subsystem automated verification suite
 python tests/test_production_suite.py
 
 # 5. Start the local FastAPI Cyber-SOC server
@@ -276,9 +277,9 @@ Open `http://127.0.0.1:8000` in your browser (interactive Swagger API docs are a
                                    |  2. 6-Feature Window JSON (REST)
                                    v
 +-------------------------------------------------------------------------+
-|            NEST INTELLIGENCE & ENFORCEMENT API (FastAPI v3.1)           |
+|            NEST INTELLIGENCE & ENFORCEMENT API (FastAPI v4.0)           |
 |  [5-Model ML Ensemble] -> [Per-Flow XAI & Drift Z-Score] -> [JWT RBAC]  |
-|  [SQLAlchemy DB]       -> [Prometheus /metrics]          -> [Audit Log] |
+|  [Supabase / SQLite]   -> [Prometheus /metrics]          -> [Audit Log] |
 +----------------------------------|--------------------------------------+
                                    |  3. Real-Time HTTPS / JSON Sync
           +------------------------+------------------------+
@@ -293,9 +294,9 @@ Open `http://127.0.0.1:8000` in your browser (interactive Swagger API docs are a
 | **SDN Data & Control Plane** | **Mininet 2.3.0**, **Open vSwitch (OVS) 2.17.12**, **Ryu 4.34**, **OpenFlow 1.3 (`OFP13`)** | Virtualizes hosts/switches and executes sub-millisecond hardware/software flow-table drops (`actions=drop`) and rate policies. |
 | **Network Traffic Protocols** | **IPv4**, **TCP (SYN flags)**, **UDP**, **ICMP**, **Binary `.pcap` (`libpcap` format)** | Monitored protocols parsed live or from binary `.pcap` captures into 6 statistical flow features without payload snooping. |
 | **AI / Machine Learning & XAI** | **Python**, **Scikit-learn**, **NumPy**, **Pandas** (*Random Forest, Gradient Boosting, MLP Neural Network, Isolation Forest, Ensemble Voting*) | Classifies 6 traffic classes, detects zero-day/evasion anomalies, computes per-flow feature attribution (`%`), and tracks statistical drift (`Z-Score`). |
-| **Backend API & Security** | **FastAPI**, **Uvicorn**, **Pydantic**, **SQLAlchemy** (`SQLite` / `PostgreSQL`), **PyJWT**, **bcrypt** | High-speed REST API enforcing strict Bearer JWT RBAC (`admin` vs. `analyst`), audit logging, and persistent policy storage. |
+| **Backend API & Persistence** | **FastAPI**, **Uvicorn**, **Pydantic**, **httpx** (`Supabase PostgREST`), **SQLAlchemy** (`SQLite` fallback), **PyJWT**, **bcrypt** | High-speed REST API enforcing Bearer JWT RBAC, dual-mode cloud/local persistence, and manual history/firewall overrides. |
 | **Observability & Reporting** | **Prometheus** (`/metrics/prometheus`), **Executive Markdown Reports**, **psutil / ctypes** | Exposes live control-plane CPU/RAM/flow metrics and auto-generates incident summaries. |
-| **Web, Desktop & Mobile UI** | **HTML5 / Tailwind CSS / Chart.js**, **PyInstaller + Chromium Native `--app` Mode**, **Flutter (Dart)**, **Vercel** | Delivers unified cross-platform Cyber-SOC dashboards across Web, Windows `.exe`, and Android `.apk`. |
+| **Web, Desktop & Mobile UI** | **HTML5 / Enterprise NOC CSS / Chart.js**, **PyInstaller + PyWebView/Chromium**, **Material 3 Flutter**, **Vercel** | Delivers unified Light/Dark Enterprise NOC consoles across Web, Windows `.exe`, and Android `.apk`. |
 
 ### The 6 Behavioral Flow Features Extracted
 
@@ -312,7 +313,7 @@ Open `http://127.0.0.1:8000` in your browser (interactive Swagger API docs are a
 
 | Evaluation Metric | Verified Result |
 | :--- | :--- |
-| **Automated Subsystem Test Suite (`test_production_suite.py`)** | **10 / 10 Passing** (0 errors) |
+| **Automated Subsystem Test Suite (`test_production_suite.py`)** | **13 / 13 Passing** (0 errors) |
 | **Robustness, Unseen Evasion & False-Positive Suite** | **9 / 9 Scenarios Passed (100%)** |
 | **False-Positive Stress (`iperf3` 610 KB/s & DB Backup 850 KB/s)** | **0% False Positives** (Benign traffic allowed cleanly) |
 | **Live OVS OpenFlow 1.3 Containment** | **100% Attacker Drop** (`priority=100, actions=drop`) / **0% Benign Packet Loss** |

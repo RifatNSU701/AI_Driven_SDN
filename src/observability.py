@@ -1,30 +1,41 @@
 import os
 import json
+import sys
 import time
+from typing import Optional
 from sqlalchemy.orm import Session
-from src.database import SecurityEvent, PolicyRule, AuditLog
+from src.database import db_store, format_iso_datetime
 
-METRICS_FILE = os.path.join("models", "evaluation_metrics.json")
-ROBUSTNESS_FILE = os.path.join("models", "robustness_report.json")
+IS_VERCEL = bool(os.getenv("VERCEL"))
+IS_FROZEN = getattr(sys, "frozen", False)
+BASE_DIR = (
+    sys._MEIPASS
+    if IS_FROZEN and hasattr(sys, "_MEIPASS")
+    else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+)
+APP_DATA_DIR = os.path.join(os.path.expanduser("~"), ".ai_sdn_cybersoc")
+MODEL_DIR = os.path.join(BASE_DIR, "models")
+METRICS_FILE = os.path.join(MODEL_DIR, "evaluation_metrics.json")
 
 
-def generate_prometheus_metrics(db: Session, active_model: str) -> str:
+def _resolve_robustness_file() -> str:
+    if IS_VERCEL and os.path.exists("/tmp/robustness_report.json"):
+        return "/tmp/robustness_report.json"
+    if IS_FROZEN:
+        frozen_path = os.path.join(APP_DATA_DIR, "robustness_report.json")
+        if os.path.exists(frozen_path):
+            return frozen_path
+    return os.path.join(MODEL_DIR, "robustness_report.json")
+
+
+def generate_prometheus_metrics(db: Optional[Session], active_model: str) -> str:
     """Generates Prometheus-compatible plain-text scrape metrics for Grafana/Prometheus."""
-    total_events = db.query(SecurityEvent).count()
-    quarantines = db.query(SecurityEvent).filter(SecurityEvent.action == "quarantine").count()
-    allowed = db.query(SecurityEvent).filter(SecurityEvent.action == "allow").count()
-    active_blocks = (
-        db.query(PolicyRule)
-        .filter(PolicyRule.rule_type == "quarantine", PolicyRule.status == "active")
-        .count()
-    )
-
-    recent = db.query(SecurityEvent).order_by(SecurityEvent.id.desc()).limit(50).all()
-    avg_latency = (
-        round(sum(e.inference_latency_ms for e in recent) / len(recent), 4)
-        if recent
-        else 0.111
-    )
+    summary = db_store.get_metrics_summary()
+    total_events = summary["total_flows"]
+    quarantines = summary["quarantines"]
+    allowed = summary["allows"]
+    active_blocks = summary["active_quarantines"]
+    avg_latency = round(float(summary["avg_latency_ms"]), 4)
 
     lines = [
         "# HELP sdn_telemetry_windows_total Total OpenFlow 1.3 telemetry windows analyzed",
@@ -46,7 +57,7 @@ def generate_prometheus_metrics(db: Session, active_model: str) -> str:
 
     if os.path.exists(METRICS_FILE):
         try:
-            with open(METRICS_FILE, "r") as f:
+            with open(METRICS_FILE, "r", encoding="utf-8") as f:
                 benchmarks = json.load(f)
             lines.append("# HELP sdn_model_f1_score Verified F1 score per anomaly detection model")
             lines.append("# TYPE sdn_model_f1_score gauge")
@@ -59,27 +70,30 @@ def generate_prometheus_metrics(db: Session, active_model: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def generate_executive_markdown_report(db: Session, active_model: str) -> str:
+def generate_executive_markdown_report(db: Optional[Session], active_model: str) -> str:
     """Generates a downloadable Markdown/Audit Security Evaluation Report."""
-    total_events = db.query(SecurityEvent).count()
-    quarantines = db.query(SecurityEvent).filter(SecurityEvent.action == "quarantine").count()
-    policies = db.query(PolicyRule).filter(PolicyRule.status == "active").all()
-    audits = db.query(AuditLog).order_by(AuditLog.id.desc()).limit(15).all()
+    summary = db_store.get_metrics_summary()
+    total_events = summary["total_flows"]
+    quarantines = summary["quarantines"]
+    policies = db_store.list_firewall_rules()
+    audits = db_store.list_audit_logs(limit=15)
 
     benchmarks = []
     if os.path.exists(METRICS_FILE):
-        with open(METRICS_FILE, "r") as f:
+        with open(METRICS_FILE, "r", encoding="utf-8") as f:
             benchmarks = json.load(f)
 
     robustness = {}
-    if os.path.exists(ROBUSTNESS_FILE):
-        with open(ROBUSTNESS_FILE, "r") as f:
+    rob_file = _resolve_robustness_file()
+    if os.path.exists(rob_file):
+        with open(rob_file, "r", encoding="utf-8") as f:
             robustness = json.load(f)
 
     now_str = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
     md = [
         "# AI-Powered SDN Threat Protection — Executive Security & Evaluation Report",
         f"**Generated At:** {now_str}  ",
+        f"**Persistence Storage Mode:** `{summary['storage_mode']}`  ",
         f"**Active Detection Engine:** {active_model}  ",
         f"**Total Telemetry Windows Analyzed:** {total_events}  ",
         f"**Total Automated Quarantines Enforced:** {quarantines}  ",
@@ -114,20 +128,25 @@ def generate_executive_markdown_report(db: Session, active_model: str) -> str:
     md.extend([
         "",
         "## 3. Active OpenFlow 1.3 Policy Rules",
-        "| Rule ID | Target IP | Rule Type | Priority | Reason |",
-        "| :---: | :--- | :--- | :---: | :--- |",
+        "| Rule ID | Target IP | Policy | Priority | Protected | Reason |",
+        "| :---: | :--- | :--- | :---: | :---: | :--- |",
     ])
     for p in policies:
-        md.append(f"| #{p.id} | `{p.target_ip}` | `{p.rule_type}` | {p.priority} | {p.reason} |")
+        protected_label = "YES" if p.get("is_protected") else "NO"
+        md.append(
+            f"| #{p['id']} | `{p['target_ip']}` | `{p['policy']}` | {p['priority']} | {protected_label} | {p['reason']} |"
+        )
 
     md.extend([
         "",
         "## 4. Recent SOC Operator Audit Trail",
-        "| Timestamp | Operator | Role | Action | Details |",
-        "| :--- | :--- | :--- | :--- | :--- |",
+        "| Timestamp | Actor | Role | Action | Target | Details |",
+        "| :--- | :--- | :--- | :--- | :--- | :--- |",
     ])
     for a in audits:
-        ts = a.timestamp.strftime("%Y-%m-%d %H:%M:%S") if a.timestamp else ""
-        md.append(f"| {ts} | `{a.username}` | `{a.role}` | `{a.action}` | {a.details} |")
+        ts = format_iso_datetime(a.get("timestamp", ""))
+        md.append(
+            f"| {ts} | `{a['actor']}` | `{a['role']}` | `{a['action']}` | `{a.get('target', 'system')}` | {a['details']} |"
+        )
 
     return "\n".join(md) + "\n"

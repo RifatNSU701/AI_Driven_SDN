@@ -6,7 +6,7 @@ import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
-from src.database import SessionLocal, User, AuditLog, PolicyRule, get_db, init_db
+from src.database import SessionLocal, User, db_store, get_db, init_db
 
 SECRET_KEY = os.environ.get("SDN_JWT_SECRET", "rifat-sdn-enterprise-secret-key-2026-nsu")
 ALGORITHM = "HS256"
@@ -41,10 +41,21 @@ def decode_access_token(token: str) -> Optional[dict]:
         return None
 
 
-def log_audit(db: Session, username: str, role: str, action: str, details: str = ""):
-    entry = AuditLog(username=username, role=role, action=action, details=details)
-    db.add(entry)
-    db.commit()
+def log_audit(
+    db: Optional[Session],
+    username: str,
+    role: str,
+    action: str,
+    details: str = "",
+    target: str = "system",
+):
+    return db_store.insert_audit_log(
+        actor=username,
+        role=role,
+        action=action,
+        target=target,
+        details=details,
+    )
 
 
 def seed_default_accounts():
@@ -71,21 +82,6 @@ def seed_default_accounts():
             )
             db.add(analyst_user)
 
-        for vip_ip, desc in [
-            ("10.0.0.1", "Protected Web Server h1"),
-            ("10.0.0.4", "Protected Database/iperf Server h4"),
-            ("10.10.10.1", "Ubuntu SDN-Core Controller"),
-        ]:
-            exists = db.query(PolicyRule).filter(PolicyRule.target_ip == vip_ip, PolicyRule.rule_type == "whitelist").first()
-            if not exists:
-                db.add(PolicyRule(
-                    target_ip=vip_ip,
-                    rule_type="whitelist",
-                    priority=200,
-                    status="active",
-                    reason=desc,
-                    created_by="system",
-                ))
         db.commit()
     finally:
         db.close()
@@ -115,12 +111,14 @@ def require_admin(current_user: User = Depends(get_current_user)) -> User:
 if __name__ == "__main__":
     seed_default_accounts()
     db = SessionLocal()
-    users = db.query(User).all()
-    rules = db.query(PolicyRule).all()
-    tkn = create_access_token({"sub": "admin", "role": "admin"})
-    decoded = decode_access_token(tkn)
-    print("[+] Database initialized at data/sdn_security.db")
-    print(f"[+] Seeded Users ({len(users)}): " + ", ".join([f"{u.username} ({u.role})" for u in users]))
-    print(f"[+] Seeded Protected Whitelist IPs ({len(rules)}): " + ", ".join([r.target_ip for r in rules]))
-    print(f"[+] JWT Self-Test Verified: user={decoded['sub']} | role={decoded['role']}")
-    db.close()
+    try:
+        users = db.query(User).all()
+        rules = db_store.list_firewall_rules()
+        tkn = create_access_token({"sub": "admin", "role": "admin"})
+        decoded = decode_access_token(tkn)
+        print(f"[+] Persistence initialized (storage_mode={db_store.get_storage_mode()})")
+        print(f"[+] Seeded Users ({len(users)}): " + ", ".join([f"{u.username} ({u.role})" for u in users]))
+        print(f"[+] Active Firewall Rules ({len(rules)}): " + ", ".join([f"{r['target_ip']} [{r['policy']}]" for r in rules]))
+        print(f"[+] JWT Self-Test Verified: user={decoded['sub']} | role={decoded['role']}")
+    finally:
+        db.close()

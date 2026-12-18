@@ -1,7 +1,7 @@
 import os
-import sys
 import shutil
 import subprocess
+import sys
 
 HIDDEN_IMPORTS = [
     "uvicorn.logging",
@@ -13,6 +13,17 @@ HIDDEN_IMPORTS = [
     "uvicorn.protocols.websockets.auto",
     "uvicorn.lifespan",
     "uvicorn.lifespan.on",
+    "fastapi.staticfiles",
+    "starlette.staticfiles",
+    "httpx",
+    "httpcore",
+    "anyio",
+    "anyio._backends",
+    "anyio._backends._asyncio",
+    "certifi",
+    "h11",
+    "idna",
+    "sniffio",
     "src.api_server",
     "src.database",
     "src.auth",
@@ -29,6 +40,17 @@ HIDDEN_IMPORTS = [
 ]
 
 
+def _collect_recursive_data_flags(source_dir: str, sep: str) -> list[str]:
+    """Recursively enumerate every asset inside source_dir so subfolders/files are always bundled."""
+    flags: list[str] = []
+    for root, _, files in os.walk(source_dir):
+        for fname in sorted(files):
+            src_file = os.path.join(root, fname)
+            rel_dir = os.path.relpath(root, ".")
+            flags.append(f"--add-data={src_file}{sep}{rel_dir}")
+    return flags
+
+
 def build_production_packages():
     sep = ";" if sys.platform.startswith("win") else ":"
     platform_tag = (
@@ -37,6 +59,10 @@ def build_production_packages():
         else ("macos_universal" if sys.platform == "darwin" else "linux_x64")
     )
     os.makedirs("dist", exist_ok=True)
+
+    web_data_flags = _collect_recursive_data_flags("src/web", sep)
+    model_data_flags = _collect_recursive_data_flags("models", sep)
+    print(f"[*] Collected {len(web_data_flags)} static web assets and {len(model_data_flags)} model files.")
 
     cmd = [
         sys.executable,
@@ -48,8 +74,9 @@ def build_production_packages():
         "--windowed",
         "--name",
         "NEST_CyberSOC",
-        f"--add-data=src/web{sep}src/web",
-        f"--add-data=models{sep}models",
+        "--collect-data=certifi",
+        *web_data_flags,
+        *model_data_flags,
     ]
 
     ico_path = os.path.join("assets", "nest_logo.ico")
@@ -61,7 +88,7 @@ def build_production_packages():
 
     cmd.append("src/desktop_app.py")
 
-    print(f"[*] Building production NEST standalone executable for {platform_tag}...")
+    print(f"[*] Building production NEST v4.0 standalone executable for {platform_tag}...")
     subprocess.run(cmd, check=True)
 
     if sys.platform.startswith("win"):

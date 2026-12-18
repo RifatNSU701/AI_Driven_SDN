@@ -1,30 +1,27 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
 import 'package:sdn_threat_mobile/main.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('NEST mobile shell renders 4 NOC navigation tabs cleanly', (WidgetTester tester) async {
+    await tester.pumpWidget(const SdnCyberSocApp(enableAutoSync: false));
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    expect(find.text('NEST'), findsOneWidget);
+    expect(find.text('Overview'), findsOneWidget);
+    expect(find.text('History'), findsOneWidget);
+    expect(find.text('Firewall'), findsOneWidget);
+    expect(find.text('Audit & Settings'), findsOneWidget);
+    expect(find.text('Quick Orientation'), findsOneWidget);
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
+    await tester.tap(find.text('History'));
     await tester.pump();
+    expect(find.text('Persistent Flow History (0)'), findsOneWidget);
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    await tester.tap(find.text('Firewall'));
+    await tester.pump();
+    expect(find.text('Manual Rule Builder'), findsOneWidget);
+
+    await tester.tap(find.text('Audit & Settings'));
+    await tester.pump();
+    expect(find.text('Account & Role Session'), findsOneWidget);
   });
 }

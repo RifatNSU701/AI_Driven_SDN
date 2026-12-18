@@ -1,9 +1,15 @@
-﻿# Python virtual environment and cache
+﻿# Environment secrets (NEVER commit)
+.env
+.env.*
+
+# Python virtual environment and cache
 venv/
 __pycache__/
 *.pyc
 
 # Local SQLite database files
+*.db
+*.db-journal
 data/*.db
 data/*.db-journal
 
@@ -22,4 +28,5 @@ mobile_app/android/local.properties
 # IDE / Agent temp folders
 .agents/
 .idea/
+.vscode/
 .DS_Store

@@ -1,18 +1,30 @@
+import multiprocessing
 import os
-import sys
-import time
 import shutil
 import socket
-import threading
-import traceback
 import subprocess
-import webbrowser
+import sys
+import tempfile
+import threading
+import time
+import traceback
 import urllib.request
-import multiprocessing
+import webbrowser
+
+
+def _resolve_app_data_dir() -> str:
+    preferred = os.path.join(os.path.expanduser("~"), ".ai_sdn_cybersoc")
+    try:
+        os.makedirs(preferred, exist_ok=True)
+        return preferred
+    except OSError:
+        fallback = os.path.join(tempfile.gettempdir(), "ai_sdn_cybersoc")
+        os.makedirs(fallback, exist_ok=True)
+        return fallback
+
 
 # Redirect stdout/stderr for PyInstaller --windowed builds so Uvicorn never crashes
-APP_DATA_DIR = os.path.join(os.path.expanduser("~"), ".ai_sdn_cybersoc")
-os.makedirs(APP_DATA_DIR, exist_ok=True)
+APP_DATA_DIR = _resolve_app_data_dir()
 DESKTOP_LOG = os.path.join(APP_DATA_DIR, "desktop.log")
 
 if sys.stdout is None:
@@ -20,12 +32,15 @@ if sys.stdout is None:
 if sys.stderr is None:
     sys.stderr = open(DESKTOP_LOG, "a", encoding="utf-8", buffering=1)
 
+# Load .env before chdir(sys._MEIPASS) so executable dir, launch cwd, and ~/.ai_sdn_cybersoc/.env are all checked
+import src.database  # noqa: E402,F401
+
 # Resolve bundled PyInstaller onefile assets (models/ and src/web/)
 if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
     os.chdir(sys._MEIPASS)
 
-import uvicorn
-from src.api_server import app
+import uvicorn  # noqa: E402
+from src.api_server import app  # noqa: E402
 
 
 def is_port_in_use(port: int = 8000) -> bool:
@@ -133,12 +148,12 @@ def launch_desktop_suite():
         import webview
 
         webview.create_window(
-            title="NEST — AI-Driven SDN Security Suite v3.1",
+            title="NEST v4.0 | AI Network Intrusion & Auto-Containment Controller",
             url=url,
             width=1480,
             height=920,
             min_size=(1100, 720),
-            background_color="#050811",
+            background_color="#F6F8FA",
         )
         webview.start()
         os._exit(0)
